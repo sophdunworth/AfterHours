@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""After Hours v0: a dependency-free local coursework application."""
+import base64, hashlib, hmac, json, os, re, secrets, sqlite3, threading
+from datetime import datetime, timedelta
+from http import cookies
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+ROOT = Path(__file__).parent
+DB = ROOT / 'data' / 'after-hours.sqlite3'
+SESSIONS = {}
+LOCK = threading.RLock()
+
+def connect():
+    c = sqlite3.connect(DB)
+    c.row_factory = sqlite3.Row
+    c.execute('PRAGMA foreign_keys=ON')
+    return c
+
+def password_hash(p, salt=None):
+    salt = salt or secrets.token_hex(16)
+    return salt + ':' + hashlib.scrypt(p.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
+
+def verify(p, stored):
+    return hmac.compare_digest(password_hash(p, stored.split(':')[0]), stored)
+
+def init():
+    DB.parent.mkdir(exist_ok=True)
+    with connect() as c:
+        c.executescript("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'guest');\nCREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,host_id INTEGER REFERENCES users(id),title TEXT NOT NULL,category TEXT NOT NULL,date TEXT NOT NULL,venue TEXT NOT NULL,price INTEGER NOT NULL,capacity INTEGER NOT NULL,description TEXT NOT NULL,image TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'published');\nCREATE TABLE IF NOT EXISTS saves(user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,PRIMARY KEY(user_id,event_id));\nCREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id),quantity INTEGER NOT NULL,token TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'confirmed',created TEXT NOT NULL,checked_in INTEGER NOT NULL DEFAULT 0);")
+        if not c.execute('SELECT id FROM users LIMIT 1').fetchone():
+            for name, email, role in [('Alex Reader', 'guest@afterhours.local', 'guest'), ('Jamie Host', 'host@afterhours.local', 'host'), ('Morgan Admin', 'admin@afterhours.local', 'admin')]:
+                c.execute('INSERT INTO users(name,email,password,role) VALUES(?,?,?,?)', (name, email, password_hash('AfterHours2026!'), role))
+            rows = [('Velvet Sessions', 'music', '2026-11-06T20:00', 'The Red Room, Dublin', 1800, 60, 'Low lights, soulful voices and a room small enough to feel every note. Join our fictional house band for an intimate evening of neo-soul.', 'photo-1516280440614-37939bbacd81'), ('Cinema After Sundown', 'cinema', '2026-11-07T19:30', 'The Winter Garden, Dublin', 1400, 45, 'A little movie magic after dark. Settle in for a cosy independent film screening with blankets and something warm to sip.', 'photo-1478720568477-152d9b164e26'), ('Bad Decisions, Good Comedy', 'comedy', '2026-11-07T21:00', 'The Cherry Lounge, Dublin', 1200, 80, 'A small stage, big laughs and absolutely no promise of an early night. Meet a fictional line-up of new comedy voices.', 'photo-1516450360452-9312f5e86fc7'), ('One More Song', 'music', '2026-11-13T22:00', 'Studio Nine, Dublin', 2200, 120, 'An all-vinyl evening of disco, soul and dance-floor favourites. Bring your friends and your most questionable dance moves.', 'photo-1514525253161-7a46d19cd819'), ('Sunday Slowdown', 'social', '2026-11-15T17:00', 'The Listening Room, Dublin', 800, 30, 'Board games, good conversation and a gently spinning record. A relaxed evening for making plans and meeting new people.', 'photo-1511795409834-ef04bbd61622'), ('Poetry & Pinot', 'arts', '2026-11-20T19:00', 'The Little Parlour, Dublin', 1000, 35, 'An open-mic celebration of stories, spoken word and small brave performances. Listening is just as welcome as taking the mic.', 'photo-1516280440614-37939bbacd81')]
+            c.executemany('INSERT INTO events(host_id,title,category,date,venue,price,capacity,description,image) VALUES(2,?,?,?,?,?,?,?,?)', rows)
+
+class App(BaseHTTPRequestHandler):
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, value, status=200, headers=None):
+        raw = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(raw)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def body(self):
+        length = int(self.headers.get('Content-Length', '0'))
+        if length > 100000:
+            raise ValueError('Request is too large.')
+        return json.loads(self.rfile.read(length) or b'{}')
+
+    def current(self, c):
+        jar = cookies.SimpleCookie()
+        jar.load(self.headers.get('Cookie', ''))
+        token = jar.get('ah_session')
+        uid = SESSIONS.get(token.value) if token else None
+        return c.execute('SELECT id,name,email,role FROM users WHERE id=?', (uid,)).fetchone() if uid else None
+
+    def do_GET(self):
+        if self.path.startswith('/api/'):
+            return self.api('GET')
+        p = urlparse(self.path).path
+        path = ROOT / 'static' / ('styles.css' if p == '/styles.css' else 'app.js' if p == '/app.js' else 'index.html')
+        raw = path.read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/css' if path.suffix == '.css' else 'text/javascript' if path.suffix == '.js' else 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_POST(self):
+        self.api('POST')
+
+    def do_PATCH(self):
+        self.api('PATCH')
+
+    def do_DELETE(self):
+        self.api('DELETE')
+
+    def api(self, method):
+        try:
+            with LOCK, connect() as c:
+                p = urlparse(self.path).path
+                q = parse_qs(urlparse(self.path).query)
+                user = self.current(c)
+                data = self.body() if method in ('POST', 'PATCH') else {}
+
+                def require(roles=None):
+                    if not user:
+                        raise PermissionError('Please log in to continue.')
+                    if roles and user['role'] not in roles:
+                        raise PermissionError('This page is for hosts or administrators.')
+                if p == '/api/me' and method == 'GET':
+                    return self.reply(dict(user) if user else None)
+                if p in ('/api/login', '/api/signup') and method == 'POST':
+                    email = str(data.get('email', '')).strip().lower()
+                    pw = str(data.get('password', ''))
+                    if p.endswith('signup'):
+                        name = str(data.get('name', '')).strip()
+                        if not name or '@' not in email or len(pw) < 8:
+                            raise ValueError('Enter your name, a valid email and a password of at least 8 characters.')
+                        role = 'host' if data.get('role') == 'host' else 'guest'
+                        c.execute('INSERT INTO users(name,email,password,role) VALUES(?,?,?,?)', (name, email, password_hash(pw), role))
+                    found = c.execute('SELECT * FROM users WHERE email=?', (email,)).fetchone()
+                    if not found or not verify(pw, found['password']):
+                        raise ValueError('Email or password is incorrect.')
+                    token = secrets.token_urlsafe(32)
+                    SESSIONS[token] = found['id']
+                    return self.reply({'ok': True}, headers={'Set-Cookie': f'ah_session={token}; HttpOnly; SameSite=Lax; Path=/'})
+                if p == '/api/logout':
+                    jar = cookies.SimpleCookie()
+                    jar.load(self.headers.get('Cookie', ''))
+                    if jar.get('ah_session'):
+                        SESSIONS.pop(jar['ah_session'].value, None)
+                    return self.reply({'ok': True}, headers={'Set-Cookie': 'ah_session=; Max-Age=0; Path=/'})
+                if p == '/api/events' and method == 'GET':
+                    rows = c.execute("SELECT e.*,u.name host,(SELECT COALESCE(SUM(quantity),0) FROM bookings WHERE event_id=e.id AND status='confirmed') booked FROM events e JOIN users u ON e.host_id=u.id WHERE e.status='published' ORDER BY date").fetchall()
+                    return self.reply([dict(r) for r in rows])
+                if p == '/api/saves':
+                    require()
+                    if method == 'GET':
+                        return self.reply([r[0] for r in c.execute('SELECT event_id FROM saves WHERE user_id=?', (user['id'],))])
+                    eid = int(data['event_id'])
+                    exists = c.execute('SELECT 1 FROM events WHERE id=?', (eid,)).fetchone()
+                    if not exists:
+                        raise ValueError('Event not found.')
+                    old = c.execute('SELECT 1 FROM saves WHERE user_id=? AND event_id=?', (user['id'], eid)).fetchone()
+                    c.execute('DELETE FROM saves WHERE user_id=? AND event_id=?' if old else 'INSERT INTO saves(user_id,event_id) VALUES(?,?)', (user['id'], eid))
+                    return self.reply({'ok': True})
+                if p == '/api/bookings':
+                    require()
+                    if method == 'GET':
+                        return self.reply([dict(r) for r in c.execute('SELECT b.*,e.title,e.date,e.venue,e.price,e.image FROM bookings b JOIN events e ON b.event_id=e.id WHERE b.user_id=? ORDER BY b.created DESC', (user['id'],))])
+                    if method == 'POST':
+                        eid = int(data['event_id'])
+                        qty = int(data.get('quantity', 1))
+                        e = c.execute("SELECT * FROM events WHERE id=? AND status='published'", (eid,)).fetchone()
+                        if not e or not 1 <= qty <= 6:
+                            raise ValueError('Choose a published event and between 1 and 6 tickets.')
+                        booked = c.execute("SELECT COALESCE(SUM(quantity),0) FROM bookings WHERE event_id=? AND status='confirmed'", (eid,)).fetchone()[0]
+                        if booked + qty > e['capacity']:
+                            raise ValueError('There are not enough tickets left.')
+                        cur = c.execute('INSERT INTO bookings(user_id,event_id,quantity,token,created) VALUES(?,?,?,?,?)', (user['id'], eid, qty, secrets.token_urlsafe(18), datetime.now().isoformat()))
+                        return self.reply({'id': cur.lastrowid}, 201)
+                m = re.fullmatch('/api/bookings/(\\d+)(/cancel)?', p)
+                if m:
+                    require()
+                    b = c.execute('SELECT * FROM bookings WHERE id=? AND user_id=?', (m[1], user['id'])).fetchone()
+                    if not b:
+                        raise ValueError('Booking not found.')
+                    if method == 'POST' and m[2]:
+                        if b['checked_in']:
+                            raise ValueError('A checked-in booking cannot be cancelled.')
+                        c.execute("UPDATE bookings SET status='cancelled' WHERE id=?", (b['id'],))
+                        return self.reply({'ok': True})
+                if p == '/api/profile' and method == 'PATCH':
+                    require()
+                    name = str(data.get('name', '')).strip()
+                    if not name:
+                        raise ValueError('Name is required.')
+                    c.execute('UPDATE users SET name=? WHERE id=?', (name, user['id']))
+                    return self.reply({'ok': True})
+                if p == '/api/host/events' and method == 'GET':
+                    require(('host', 'admin'))
+                    query = "SELECT e.*, (SELECT COALESCE(SUM(quantity),0) FROM bookings WHERE event_id=e.id AND status='confirmed') booked FROM events e"
+                    return self.reply([dict(r) for r in c.execute(query + (' ORDER BY date' if user['role'] == 'admin' else ' WHERE host_id=? ORDER BY date'), () if user['role'] == 'admin' else (user['id'],))])
+                m = re.fullmatch('/api/host/events(?:/(\\d+))?(?:/(attendees))?', p)
+                if m:
+                    require(('host', 'admin'))
+                    eid = int(m[1]) if m[1] else None
+                    event = c.execute('SELECT * FROM events WHERE id=?', (eid,)).fetchone() if eid else None
+                    if eid and (not event or (event['host_id'] != user['id'] and user['role'] != 'admin')):
+                        raise PermissionError('You cannot manage this event.')
+                    if m[2] and method == 'GET':
+                        return self.reply([dict(r) for r in c.execute('SELECT b.id,b.quantity,b.token,b.status,b.checked_in,u.name,u.email FROM bookings b JOIN users u ON b.user_id=u.id WHERE event_id=? ORDER BY b.created', (eid,))])
+                    if method == 'DELETE' and eid:
+                        if c.execute('SELECT 1 FROM bookings WHERE event_id=?', (eid,)).fetchone():
+                            raise ValueError('This event has booking history. Cancel it instead to preserve records.')
+                        c.execute('DELETE FROM events WHERE id=?', (eid,))
+                        return self.reply({'ok': True})
+                    if method in ('POST', 'PATCH'):
+                        title = str(data.get('title', '')).strip()
+                        category = data.get('category', 'music')
+                        date = data.get('date', '')
+                        venue = str(data.get('venue', '')).strip()
+                        price = round(float(data.get('price', 0)) * 100)
+                        cap = int(data.get('capacity', 0))
+                        desc = str(data.get('description', '')).strip()
+                        status = data.get('status', 'published')
+                        image = data.get('image', 'photo-1514525253161-7a46d19cd819')
+                        datetime.fromisoformat(date)
+                        if not title or not venue or (not desc) or (cap < 1) or (price < 0) or (category not in ('music', 'cinema', 'comedy', 'social', 'arts')) or (status not in ('draft', 'published', 'cancelled')):
+                            raise ValueError('Complete all event fields with valid values.')
+                        if not re.fullmatch('photo-[a-zA-Z0-9-]+', image):
+                            raise ValueError('Choose a valid photo reference.')
+                        values = (title, category, date, venue, price, cap, desc, image, status)
+                        if eid:
+                            taken = c.execute("SELECT COALESCE(SUM(quantity),0) FROM bookings WHERE event_id=? AND status='confirmed'", (eid,)).fetchone()[0]
+                            if cap < taken:
+                                raise ValueError('Capacity cannot be below existing bookings.')
+                            c.execute('UPDATE events SET title=?,category=?,date=?,venue=?,price=?,capacity=?,description=?,image=?,status=? WHERE id=?', values + (eid,))
+                            if status == 'cancelled':
+                                c.execute("UPDATE bookings SET status='cancelled' WHERE event_id=?", (eid,))
+                        else:
+                            eid = c.execute('INSERT INTO events(host_id,title,category,date,venue,price,capacity,description,image,status) VALUES(?,?,?,?,?,?,?,?,?,?)', (user['id'],) + values).lastrowid
+                        return self.reply({'id': eid})
+                if p == '/api/checkin' and method == 'POST':
+                    require(('host', 'admin'))
+                    b = c.execute('SELECT b.*,e.host_id FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.token=?', (str(data.get('token', '')).strip(),)).fetchone()
+                    if not b or (b['host_id'] != user['id'] and user['role'] != 'admin'):
+                        raise ValueError('Ticket was not found for your events.')
+                    if b['status'] != 'confirmed':
+                        raise ValueError('This booking is cancelled.')
+                    if b['checked_in']:
+                        raise ValueError('This booking has already checked in.')
+                    c.execute('UPDATE bookings SET checked_in=1 WHERE id=?', (b['id'],))
+                    return self.reply({'message': f"Admitted {b['quantity']} guest(s)."})
+                if p == '/api/admin/users' and method == 'GET':
+                    require(('admin',))
+                    return self.reply([dict(r) for r in c.execute('SELECT id,name,email,role FROM users ORDER BY id')])
+                m = re.fullmatch('/api/admin/users/(\\d+)', p)
+                if m and method == 'PATCH':
+                    require(('admin',))
+                    role = data.get('role')
+                    if role not in ('guest', 'host', 'admin'):
+                        raise ValueError('Invalid role.')
+                    if int(m[1]) == user['id']:
+                        raise ValueError('Use another administrator to change your own role.')
+                    c.execute('UPDATE users SET role=? WHERE id=?', (role, m[1]))
+                    return self.reply({'ok': True})
+                return self.reply({'error': 'Not found.'}, 404)
+        except PermissionError as e:
+            self.reply({'error': str(e)}, 403)
+        except sqlite3.IntegrityError:
+            self.reply({'error': 'That email is already registered, or the record is still in use.'}, 400)
+        except (ValueError, KeyError, TypeError) as e:
+            self.reply({'error': str(e) or 'Check the submitted values.'}, 400)
+        except Exception:
+            self.reply({'error': 'The request could not be completed.'}, 500)
+if __name__ == '__main__':
+    init()
+    port = int(os.environ.get('PORT', '8740'))
+    print(f'After Hours v0: http://127.0.0.1:{port}', flush=True)
+    ThreadingHTTPServer(('127.0.0.1', port), App).serve_forever()
