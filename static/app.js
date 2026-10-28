@@ -48,12 +48,28 @@ async function refresh() {
     saves = me ? await api("/saves") : [];
     shell();
 }
+async function loadTemplates() {
+    const paths = ["/templates/header.html", "/templates/footer.html"];
+    const responses = await Promise.all(paths.map(path => fetch(path)));
+    if (responses.some(r => !r.ok)) throw Error("Could not load header/footer templates.");
+    const [header, footer] = await Promise.all(responses.map(r => r.text()));
+    document.querySelector("#nav").innerHTML = header;
+    document.querySelector("#footer").innerHTML = footer;
+    shell();
+}
 function shell() {
-    document.querySelector("#nav").innerHTML = `<a class="logo" href="/" data-link>after hours<span>✳</span></a><div class="navlinks"><a href="/discover" data-link>Discover</a><a href="/saved" data-link class="optional">The Maybe List ♡ ${saves.length || ""}</a>${me ? `<a href="/tickets" data-link>My Tickets</a>${[
-        "host",
-        "admin"
-    ].includes(me.role) ? "<a href=\"/host\" data-link class=\"optional\">Host studio</a>" : ""}<a class="outline" href="/profile" data-link>${esc(me.name.split(" ")[0])}</a>` : "<a href=\"/login\" data-link>Log in</a><a class=\"cta\" href=\"/signup\" data-link>Sign up</a>"}</div>`;
-    document.querySelector("#footer").innerHTML = `<div class="footgrid"><div><a class="logo" href="/" data-link style="font-size:26px;color:var(--ivory)">after hours<span>✳</span></a><p>Good company. Questionable bedtimes.</p></div><div><b>Explore</b><a href="/discover" data-link>Discover events</a><a href="/saved" data-link>The Maybe List</a><a href="/tickets" data-link>My Tickets</a></div><div><b>For hosts</b><a href="/host" data-link>Host an event</a><a href="/host" data-link>Manage events</a><a href="/about" data-link>Our kind of night</a></div><div><b>The essentials</b><a href="/privacy" data-link>Privacy information</a><a href="/terms" data-link>Terms of use</a><a href="/help" data-link>Help & contact</a></div></div><div class="footerbottom"><p>© 2026 After Hours · Student project · Fictional events · No real payments</p><a href="#" onclick="window.scrollTo({top:0,behavior:'smooth'});return false">Back to top ↑</a></div>`;
+    const savedLink = document.querySelector("#savedLink");
+    const guestNav = document.querySelector("#guestNav");
+    const userNav = document.querySelector("#userNav");
+    if (!savedLink || !guestNav || !userNav) return;
+    savedLink.textContent = `The Maybe List ♡ ${saves.length || ""}`;
+    guestNav.style.display = me ? "none" : "contents";
+    userNav.innerHTML = me ? `<a href="/tickets" data-link>My Tickets</a>${["host", "admin"].includes(me.role) ? '<a href="/host" data-link class="optional">Host studio</a>' : ""}<a class="outline" href="/profile" data-link>${esc(me.name.split(" ")[0])}</a>` : "";
+}
+async function loadPageTemplate(name) {
+    const response = await fetch(`/templates/pages/${name}.html`);
+    if (!response.ok) throw Error("Could not load the " + name + " page.");
+    app.innerHTML = await response.text();
 }
 function go(path) {
     history.pushState({}, "", path);
@@ -170,7 +186,8 @@ async function render() {
                 return;
             }
             const signup = path === "/signup";
-            page(signup ? "Join the good nights." : "Welcome back.", "Your next favourite memory is out there.", `<form id="authForm" class="panel narrow">${signup ? "<label>Your name<input name=\"name\" autocomplete=\"name\" required maxlength=\"100\"></label>" : ""}<label>Email address<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" minlength="8" required></label>${signup ? "<label>I\u2019m here to<select name=\"role\"><option value=\"guest\">Discover and book events</option><option value=\"host\">Host events</option></select></label><p class=\"muted\" style=\"font-size:12px\">Use fictional details for this local coursework app. No real payments or emails are sent.</p>" : ""}<button class="cta" type="submit">${signup ? "Create account" : "Log in"} ↗</button><p class="muted">${signup ? "Already coming along? <a href=\"/login\" data-link>Log in</a>" : "New around here? <a href=\"/signup\" data-link>Sign up</a>"}</p></form>${!signup ? "<div class=\"panel narrow\"><b>Local demo accounts</b><p class=\"muted\">guest@afterhours.local<br>host@afterhours.local<br>admin@afterhours.local</p><p>Password for each: <code>AfterHours2026!</code></p></div>" : ""}`);
+            await loadPageTemplate(signup ? "register" : "login");
+            document.title = (signup ? "Register" : "Log in") + " · After Hours";
             bindForm("authForm", async (d) => {
                 await api(signup ? "/signup" : "/login", "POST", d);
                 await refresh();
@@ -430,4 +447,10 @@ async function render() {
         page("A pause in the plans.", e.message, "<a class=\"cta\" href=\"/\" data-link>Back home \u2197</a>");
     }
 }
-refresh().then(() => render()).catch(e => page("Could not connect", e.message, "<p>Start the local application server, then reload this page.</p>"));
+document.addEventListener("click", e => {
+    if (e.target.closest("#backToTop")) {
+        e.preventDefault();
+        window.scrollTo({top: 0, behavior: "smooth"});
+    }
+});
+loadTemplates().then(refresh).then(render).catch(e => page("Could not connect", e.message, "<p>Start the local application server, then reload this page.</p>"));

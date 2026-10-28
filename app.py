@@ -63,10 +63,25 @@ class App(BaseHTTPRequestHandler):
         return c.execute('SELECT id,name,email,role FROM users WHERE id=?', (uid,)).fetchone() if uid else None
 
     def do_GET(self):
-        if self.path.startswith('/api/'):
-            return self.api('GET')
         p = urlparse(self.path).path
-        path = ROOT / 'static' / ('styles.css' if p == '/styles.css' else 'app.js' if p == '/app.js' else 'index.html')
+        if p.startswith('/api/'):
+            return self.api('GET')
+
+        templates = {
+            '/templates/header.html': ROOT / 'templates' / 'header.html',
+            '/templates/footer.html': ROOT / 'templates' / 'footer.html',
+            '/templates/pages/login.html': ROOT / 'templates' / 'pages' / 'login.html',
+            '/templates/pages/register.html': ROOT / 'templates' / 'pages' / 'register.html',
+        }
+        if p.startswith('/templates/') and p not in templates:
+            self.send_error(404, 'Template not found')
+            return
+        path = templates.get(p)
+        if path is None:
+            path = ROOT / 'static' / ('styles.css' if p == '/styles.css' else 'app.js' if p == '/app.js' else 'index.html')
+        if not path.is_file():
+            self.send_error(404, 'File not found')
+            return
         raw = path.read_bytes()
         self.send_response(200)
         self.send_header('Content-Type', 'text/css' if path.suffix == '.css' else 'text/javascript' if path.suffix == '.js' else 'text/html; charset=utf-8')
