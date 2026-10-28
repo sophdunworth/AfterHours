@@ -75,6 +75,8 @@ class Flows(unittest.TestCase):
         self.assertNotIn(eid, [e['id'] for e in self.req('/api/events')[1]])
         event['status'] = 'published'
         self.assertEqual(self.req(path, 'PATCH', event, h)[0], 200)
+        a = self.login('admin@afterhours.local')
+        self.assertEqual(self.req(f'/api/admin/events/{eid}/moderate', 'PATCH', {'status': 'published'}, a)[0], 200)
         code, b, _ = self.req('/api/bookings', 'POST', {'event_id': eid, 'quantity': 3}, g)
         self.assertEqual(code, 201)
         self.assertEqual(self.req('/api/bookings', 'POST', {'event_id': eid, 'quantity': 3}, g)[0], 400)
@@ -84,6 +86,29 @@ class Flows(unittest.TestCase):
         self.assertEqual(self.req(path, 'PATCH', event, h)[0], 200)
         code, new, _ = self.req('/api/host/events', 'POST', event, h)
         self.assertEqual(self.req('/api/host/events/' + str(new['id']), 'DELETE', cookie=h)[0], 200)
+
+    def test_admin_expansions_and_moderation(self):
+        guest = self.login('guest@afterhours.local')
+        host = self.login('host@afterhours.local')
+        admin = self.login('admin@afterhours.local')
+        for endpoint in ['/api/admin/overview', '/api/admin/events', '/api/admin/bookings', '/api/admin/audit']:
+            self.assertEqual(self.req(endpoint, cookie=guest)[0], 403, endpoint)
+            self.assertEqual(self.req(endpoint, cookie=admin)[0], 200, endpoint)
+        event = {'title': 'Review Me', 'category': 'arts', 'date': '2026-12-02T20:00', 'venue': 'Test Venue', 'price': 10, 'capacity': 10, 'description': 'Review required', 'image': 'photo-1514525253161-7a46d19cd819', 'status': 'published'}
+        code, result, _ = self.req('/api/host/events', 'POST', event, host)
+        self.assertEqual(code, 200)
+        self.assertEqual(result['status'], 'pending')
+        eid = result['id']
+        self.assertNotIn(eid, [e['id'] for e in self.req('/api/events')[1]])
+        self.assertEqual(self.req(f'/api/admin/events/{eid}/moderate', 'PATCH', {'status': 'published'}, guest)[0], 403)
+        self.assertEqual(self.req(f'/api/admin/events/{eid}/moderate', 'PATCH', {'status': 'published'}, admin)[0], 200)
+        self.assertIn(eid, [e['id'] for e in self.req('/api/events')[1]])
+        self.assertEqual(self.req(f'/api/admin/events/{eid}/moderate', 'PATCH', {'status': 'rejected'}, admin)[0], 400)
+        self.assertEqual(self.req('/api/admin/users/1', 'PATCH', {'role': 'host'}, admin)[0], 200)
+        logs = self.req('/api/admin/audit', cookie=admin)[1]
+        self.assertTrue(any(log['action'] == 'role_changed' for log in logs))
+        self.assertTrue(any(log['action'] == 'event_approved' for log in logs))
+        self.assertEqual(self.req('/api/admin/overview', cookie=admin)[1]['pending'], 0)
 
     def test_accounts_admin_and_pages(self):
         a = self.login('admin@afterhours.local')

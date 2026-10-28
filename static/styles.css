@@ -1007,3 +1007,12 @@ footer {
 .admin-dashboard section {margin-top:30px;}
 .admin-dashboard select {max-width:170px;}
 @media (max-width:680px) {.admin-stats {grid-template-columns:1fr;}}
+
+/* Expanded admin dashboard */
+.admin-dashboard .admin-stats{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.admin-dashboard input[type="search"]{max-width:450px;width:100%;margin:10px 0 16px}
+.admin-dashboard .tablewrap{overflow-x:auto}
+.admin-dashboard table{min-width:680px}
+.admin-dashboard td{vertical-align:middle}
+.admin-dashboard td small{color:var(--blush)}
+.admin-dashboard button{margin:3px}

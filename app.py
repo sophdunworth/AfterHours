@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """After Hours v0: a dependency-free local coursework application."""
 import base64, hashlib, hmac, json, os, re, secrets, sqlite3, threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from http import cookies
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -27,12 +27,16 @@ def verify(p, stored):
 def init():
     DB.parent.mkdir(exist_ok=True)
     with connect() as c:
-        c.executescript("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'guest');\nCREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,host_id INTEGER REFERENCES users(id),title TEXT NOT NULL,category TEXT NOT NULL,date TEXT NOT NULL,venue TEXT NOT NULL,price INTEGER NOT NULL,capacity INTEGER NOT NULL,description TEXT NOT NULL,image TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'published');\nCREATE TABLE IF NOT EXISTS saves(user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,PRIMARY KEY(user_id,event_id));\nCREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id),quantity INTEGER NOT NULL,token TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'confirmed',created TEXT NOT NULL,checked_in INTEGER NOT NULL DEFAULT 0);")
+        c.executescript("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'guest');\nCREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,host_id INTEGER REFERENCES users(id),title TEXT NOT NULL,category TEXT NOT NULL,date TEXT NOT NULL,venue TEXT NOT NULL,price INTEGER NOT NULL,capacity INTEGER NOT NULL,description TEXT NOT NULL,image TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'published');\nCREATE TABLE IF NOT EXISTS saves(user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,PRIMARY KEY(user_id,event_id));\nCREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id),quantity INTEGER NOT NULL,token TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'confirmed',created TEXT NOT NULL,checked_in INTEGER NOT NULL DEFAULT 0);\nCREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY,actor_id INTEGER,action TEXT NOT NULL,target_type TEXT NOT NULL,target_id INTEGER,details TEXT NOT NULL DEFAULT '',created TEXT NOT NULL);")
         if not c.execute('SELECT id FROM users LIMIT 1').fetchone():
             for name, email, role in [('Alex Reader', 'guest@afterhours.local', 'guest'), ('Jamie Host', 'host@afterhours.local', 'host'), ('Morgan Admin', 'admin@afterhours.local', 'admin')]:
                 c.execute('INSERT INTO users(name,email,password,role) VALUES(?,?,?,?)', (name, email, password_hash('AfterHours2026!'), role))
             rows = [('Velvet Sessions', 'music', '2026-11-06T20:00', 'The Red Room, Dublin', 1800, 60, 'Low lights, soulful voices and a room small enough to feel every note. Join our fictional house band for an intimate evening of neo-soul.', 'photo-1516280440614-37939bbacd81'), ('Cinema After Sundown', 'cinema', '2026-11-07T19:30', 'The Winter Garden, Dublin', 1400, 45, 'A little movie magic after dark. Settle in for a cosy independent film screening with blankets and something warm to sip.', 'photo-1478720568477-152d9b164e26'), ('Bad Decisions, Good Comedy', 'comedy', '2026-11-07T21:00', 'The Cherry Lounge, Dublin', 1200, 80, 'A small stage, big laughs and absolutely no promise of an early night. Meet a fictional line-up of new comedy voices.', 'photo-1516450360452-9312f5e86fc7'), ('One More Song', 'music', '2026-11-13T22:00', 'Studio Nine, Dublin', 2200, 120, 'An all-vinyl evening of disco, soul and dance-floor favourites. Bring your friends and your most questionable dance moves.', 'photo-1514525253161-7a46d19cd819'), ('Sunday Slowdown', 'social', '2026-11-15T17:00', 'The Listening Room, Dublin', 800, 30, 'Board games, good conversation and a gently spinning record. A relaxed evening for making plans and meeting new people.', 'photo-1511795409834-ef04bbd61622'), ('Poetry & Pinot', 'arts', '2026-11-20T19:00', 'The Little Parlour, Dublin', 1000, 35, 'An open-mic celebration of stories, spoken word and small brave performances. Listening is just as welcome as taking the mic.', 'photo-1516280440614-37939bbacd81')]
             c.executemany('INSERT INTO events(host_id,title,category,date,venue,price,capacity,description,image) VALUES(2,?,?,?,?,?,?,?,?)', rows)
+
+def audit(c, actor_id, action, target_type, target_id, details=''):
+    c.execute('INSERT INTO audit_logs(actor_id,action,target_type,target_id,details,created) VALUES(?,?,?,?,?,?)',
+              (actor_id, action, target_type, target_id, details, datetime.now(timezone.utc).isoformat(timespec='seconds')))
 
 class App(BaseHTTPRequestHandler):
 
@@ -217,10 +221,17 @@ class App(BaseHTTPRequestHandler):
                         status = data.get('status', 'published')
                         image = data.get('image', 'photo-1514525253161-7a46d19cd819')
                         datetime.fromisoformat(date)
-                        if not title or not venue or (not desc) or (cap < 1) or (price < 0) or (category not in ('music', 'cinema', 'comedy', 'social', 'arts')) or (status not in ('draft', 'published', 'cancelled')):
+                        if not title or not venue or (not desc) or (cap < 1) or (price < 0) or (category not in ('music', 'cinema', 'comedy', 'social', 'arts')) or (status not in ('draft', 'pending', 'published', 'rejected', 'cancelled')):
                             raise ValueError('Complete all event fields with valid values.')
                         if not re.fullmatch('photo-[a-zA-Z0-9-]+', image):
                             raise ValueError('Choose a valid photo reference.')
+                        # Hosts submit for review; only administrators may publish.
+                        if user['role'] != 'admin' and status == 'published':
+                            status = 'pending'
+                        if user['role'] != 'admin' and status == 'rejected':
+                            raise PermissionError('Only administrators can reject events.')
+                        if eid and user['role'] != 'admin' and event['status'] == 'published' and status != 'cancelled':
+                            status = 'pending'  # edits to a published event require renewed approval
                         values = (title, category, date, venue, price, cap, desc, image, status)
                         if eid:
                             taken = c.execute("SELECT COALESCE(SUM(quantity),0) FROM bookings WHERE event_id=? AND status='confirmed'", (eid,)).fetchone()[0]
@@ -231,7 +242,8 @@ class App(BaseHTTPRequestHandler):
                                 c.execute("UPDATE bookings SET status='cancelled' WHERE event_id=?", (eid,))
                         else:
                             eid = c.execute('INSERT INTO events(host_id,title,category,date,venue,price,capacity,description,image,status) VALUES(?,?,?,?,?,?,?,?,?,?)', (user['id'],) + values).lastrowid
-                        return self.reply({'id': eid})
+                        audit(c, user['id'], 'event_updated' if event else 'event_created', 'event', eid, 'status=' + status)
+                        return self.reply({'id': eid, 'status': status})
                 if p == '/api/checkin' and method == 'POST':
                     require(('host', 'admin'))
                     b = c.execute('SELECT b.*,e.host_id FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.token=?', (str(data.get('token', '')).strip(),)).fetchone()
@@ -243,6 +255,50 @@ class App(BaseHTTPRequestHandler):
                         raise ValueError('This booking has already checked in.')
                     c.execute('UPDATE bookings SET checked_in=1 WHERE id=?', (b['id'],))
                     return self.reply({'message': f"Admitted {b['quantity']} guest(s)."})
+                # Admin endpoints: every operation checks the role server-side.
+                if p == '/api/admin/overview' and method == 'GET':
+                    require(('admin',))
+                    counts = {}
+                    for key, sql in {
+                        'users': 'SELECT COUNT(*) FROM users',
+                        'hosts': "SELECT COUNT(*) FROM users WHERE role='host'",
+                        'published': "SELECT COUNT(*) FROM events WHERE status='published'",
+                        'pending': "SELECT COUNT(*) FROM events WHERE status='pending'",
+                        'bookings': 'SELECT COUNT(*) FROM bookings',
+                        'confirmed': "SELECT COUNT(*) FROM bookings WHERE status='confirmed'",
+                    }.items():
+                        counts[key] = c.execute(sql).fetchone()[0]
+                    return self.reply(counts)
+                if p == '/api/admin/events' and method == 'GET':
+                    require(('admin',))
+                    return self.reply([dict(r) for r in c.execute('''SELECT e.id,e.title,e.date,e.venue,e.status,e.category,u.name host_name,u.email host_email,
+                        (SELECT COUNT(*) FROM bookings b WHERE b.event_id=e.id) booking_count
+                        FROM events e JOIN users u ON e.host_id=u.id ORDER BY e.id DESC''')])
+                m = re.fullmatch(r'/api/admin/events/(\d+)/moderate', p)
+                if m and method == 'PATCH':
+                    require(('admin',))
+                    status = data.get('status')
+                    if status not in ('published', 'rejected'):
+                        raise ValueError('Choose approve or reject.')
+                    event = c.execute('SELECT id,status FROM events WHERE id=?', (m[1],)).fetchone()
+                    if not event:
+                        return self.reply({'error': 'Event not found.'}, 404)
+                    if event['status'] != 'pending':
+                        raise ValueError('Only pending events can be moderated.')
+                    c.execute('UPDATE events SET status=? WHERE id=?', (status, m[1]))
+                    audit(c, user['id'], 'event_approved' if status == 'published' else 'event_rejected', 'event', int(m[1]))
+                    return self.reply({'ok': True, 'status': status})
+                if p == '/api/admin/bookings' and method == 'GET':
+                    require(('admin',))
+                    return self.reply([dict(r) for r in c.execute('''SELECT b.id,b.quantity,b.status,b.checked_in,b.created,
+                        u.name user_name,u.email user_email,e.title event_title,e.id event_id
+                        FROM bookings b JOIN users u ON u.id=b.user_id JOIN events e ON e.id=b.event_id
+                        ORDER BY b.id DESC LIMIT 500''')])
+                if p == '/api/admin/audit' and method == 'GET':
+                    require(('admin',))
+                    return self.reply([dict(r) for r in c.execute('''SELECT a.id,a.action,a.target_type,a.target_id,a.details,a.created,
+                        COALESCE(u.email,'[deleted account]') actor_email
+                        FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 200''')])
                 if p == '/api/admin/users' and method == 'GET':
                     require(('admin',))
                     return self.reply([dict(r) for r in c.execute('SELECT id,name,email,role FROM users ORDER BY id')])
@@ -254,7 +310,12 @@ class App(BaseHTTPRequestHandler):
                         raise ValueError('Invalid role.')
                     if int(m[1]) == user['id']:
                         raise ValueError('Use another administrator to change your own role.')
+                    target = c.execute('SELECT role FROM users WHERE id=?', (m[1],)).fetchone()
+                    if not target:
+                        return self.reply({'error': 'User not found.'}, 404)
                     c.execute('UPDATE users SET role=? WHERE id=?', (role, m[1]))
+                    if target['role'] != role:
+                        audit(c, user['id'], 'role_changed', 'user', int(m[1]), target['role'] + ' -> ' + role)
                     return self.reply({'ok': True})
                 return self.reply({'error': 'Not found.'}, 404)
         except PermissionError as e:

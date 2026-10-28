@@ -1,25 +1,34 @@
 <main class="page admin-dashboard">
   <div class="eyebrow">AFTER HOURS / ADMINISTRATION</div>
   <h1>Behind the scenes.</h1>
-  <p class="intro">Manage the people and events that make the nights happen.</p>
+  <p class="intro">Review events, support guests and keep track of platform changes.</p>
   <div class="admin-stats" aria-label="Platform overview">
     <div class="panel admin-stat"><span>Registered users</span><strong id="admin-user-count">—</strong></div>
     <div class="panel admin-stat"><span>Hosts</span><strong id="admin-host-count">—</strong></div>
     <div class="panel admin-stat"><span>Published events</span><strong id="admin-event-count">—</strong></div>
+    <div class="panel admin-stat"><span>Awaiting approval</span><strong id="admin-pending-count">—</strong></div>
+    <div class="panel admin-stat"><span>Total bookings</span><strong id="admin-booking-count">—</strong></div>
   </div>
-  <div class="subnav">
-    <a href="/host" data-link>Manage all events ↗</a>
-    <a href="/checkin" data-link>Door check-in ↗</a>
-    <a href="/discover" data-link>View public events ↗</a>
-  </div>
+  <div class="subnav"><a href="#admin-users-heading">Users</a><a href="#admin-events-heading">Event moderation</a><a href="#admin-bookings-heading">Bookings</a><a href="#admin-audit-heading">Audit log</a></div>
   <section aria-labelledby="admin-users-heading">
     <h2 id="admin-users-heading">User management</h2>
-    <p class="muted">Change roles for registered accounts. Your own role cannot be changed here.</p>
-    <div class="panel tablewrap">
-      <table>
-        <thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead>
-        <tbody id="admin-users-body"><tr><td colspan="3">Loading users…</td></tr></tbody>
-      </table>
-    </div>
+    <p class="muted">Search by name or email, review account details and update roles. Your own role is protected.</p>
+    <label>Search accounts <input id="admin-user-search" type="search" placeholder="Name or email…" autocomplete="off"></label>
+    <div class="panel tablewrap"><table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody id="admin-users-body"><tr><td colspan="4">Loading users…</td></tr></tbody></table></div>
+  </section>
+  <section aria-labelledby="admin-events-heading">
+    <h2 id="admin-events-heading">Event moderation</h2>
+    <p class="muted">New host events require approval before appearing in Discover.</p>
+    <div class="panel tablewrap"><table><thead><tr><th>Event</th><th>Host</th><th>Date</th><th>Status</th><th>Action</th></tr></thead><tbody id="admin-events-body"><tr><td colspan="5">Loading events…</td></tr></tbody></table></div>
+  </section>
+  <section aria-labelledby="admin-bookings-heading">
+    <h2 id="admin-bookings-heading">Booking overview</h2>
+    <p class="muted">Most recent 500 bookings. Ticket references are deliberately not shown.</p>
+    <div class="panel tablewrap"><table><thead><tr><th>Booking</th><th>Guest</th><th>Event</th><th>Quantity</th><th>Status</th><th>Checked in</th></tr></thead><tbody id="admin-bookings-body"><tr><td colspan="6">Loading bookings…</td></tr></tbody></table></div>
+  </section>
+  <section aria-labelledby="admin-audit-heading">
+    <h2 id="admin-audit-heading">Security audit log</h2>
+    <p class="muted">Latest 200 recorded administrative and event changes. No passwords or session tokens are stored in this log.</p>
+    <div class="panel tablewrap"><table><thead><tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody id="admin-audit-body"><tr><td colspan="5">Loading audit entries…</td></tr></tbody></table></div>
   </section>
 </main>

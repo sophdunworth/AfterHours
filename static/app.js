@@ -418,25 +418,49 @@ async function render() {
             if (!auth(["admin"])) return;
             await loadPageTemplate("admin");
             document.title = "Administration · After Hours";
-            const users = await api("/admin/users");
-            document.querySelector("#admin-user-count").textContent = users.length;
-            document.querySelector("#admin-host-count").textContent = users.filter(u => u.role === "host").length;
-            document.querySelector("#admin-event-count").textContent = events.filter(e => e.status === "published").length;
-            const tbody = document.querySelector("#admin-users-body");
-            tbody.innerHTML = users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select data-role="${u.id}" aria-label="Role for ${esc(u.name)}" ${u.id === me.id ? "disabled" : ""}>${["guest", "host", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></td></tr>`).join("");
-            tbody.querySelectorAll("[data-role]").forEach(select => {
-                select.addEventListener("change", async () => {
-                    select.disabled = true;
-                    try {
-                        await api("/admin/users/" + select.dataset.role, "PATCH", {role: select.value});
-                        notify("Role updated.");
-                        await render();
-                    } catch (error) {
-                        notify(error.message);
-                        await render();
-                    }
+            const [overview, users, allEvents, bookings, logs] = await Promise.all([
+                api("/admin/overview"), api("/admin/users"), api("/admin/events"),
+                api("/admin/bookings"), api("/admin/audit")
+            ]);
+            for (const [id, value] of Object.entries({
+                "admin-user-count": overview.users, "admin-host-count": overview.hosts,
+                "admin-event-count": overview.published, "admin-pending-count": overview.pending,
+                "admin-booking-count": overview.bookings
+            })) document.getElementById(id).textContent = value;
+
+            const tbody = document.getElementById("admin-users-body");
+            function drawUsers(term = "") {
+                const matches = users.filter(u => `${u.name} ${u.email}`.toLowerCase().includes(term.toLowerCase()));
+                tbody.innerHTML = matches.map(u => `<tr><td>${u.id}</td><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select data-role="${u.id}" aria-label="Role for ${esc(u.name)}" ${u.id === me.id ? "disabled" : ""}>${["guest", "host", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></td></tr>`).join("") || '<tr><td colspan="4">No matching accounts.</td></tr>';
+                tbody.querySelectorAll("[data-role]").forEach(select => {
+                    select.addEventListener("change", async () => {
+                        select.disabled = true;
+                        try {
+                            await api("/admin/users/" + select.dataset.role, "PATCH", {role: select.value});
+                            notify("Role updated and logged."); await refresh(); await render();
+                        } catch (error) { notify(error.message); await render(); }
+                    });
                 });
-            });
+            }
+            drawUsers();
+            document.getElementById("admin-user-search").addEventListener("input", e => drawUsers(e.target.value));
+            document.getElementById("admin-events-body").innerHTML = allEvents.map(e => `<tr>
+                <td><strong>${esc(e.title)}</strong><br><small>${esc(e.venue)}</small></td>
+                <td>${esc(e.host_name)}<br><small>${esc(e.host_email)}</small></td>
+                <td>${esc(e.date)}</td><td><span class="status">${esc(e.status)}</span></td>
+                <td>${e.status === "pending" ? `<button class="mini" data-moderate="${e.id}" data-status="published">Approve</button> <button class="mini danger" data-moderate="${e.id}" data-status="rejected">Reject</button>` : "—"}</td>
+            </tr>`).join("") || '<tr><td colspan="5">No events.</td></tr>';
+            document.querySelectorAll("[data-moderate]").forEach(button => button.addEventListener("click", async () => {
+                const action = button.dataset.status;
+                if (!confirm(`${action === "published" ? "Approve" : "Reject"} this event?`)) return;
+                button.disabled = true;
+                try {
+                    await api(`/admin/events/${button.dataset.moderate}/moderate`, "PATCH", {status: action});
+                    await refresh(); await render(); notify("Moderation decision saved and logged.");
+                } catch (error) { button.disabled = false; notify(error.message); }
+            }));
+            document.getElementById("admin-bookings-body").innerHTML = bookings.map(b => `<tr><td>#${b.id}</td><td>${esc(b.user_name)}<br><small>${esc(b.user_email)}</small></td><td>${esc(b.event_title)}</td><td>${b.quantity}</td><td>${esc(b.status)}</td><td>${b.checked_in ? "Yes" : "No"}</td></tr>`).join("") || '<tr><td colspan="6">No bookings yet.</td></tr>';
+            document.getElementById("admin-audit-body").innerHTML = logs.map(a => `<tr><td>${esc(a.created)}</td><td>${esc(a.actor_email)}</td><td>${esc(a.action)}</td><td>${esc(a.target_type)} #${a.target_id}</td><td>${esc(a.details)}</td></tr>`).join("") || '<tr><td colspan="5">No actions logged yet.</td></tr>';
             return;
         }
         const info = {
