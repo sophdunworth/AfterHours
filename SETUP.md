@@ -20,3 +20,6 @@ Visit http://127.0.0.1:8740 and test `/login` and `/signup`.
 The forms still call the existing `/api/login` and `/api/signup` endpoints. The header/footer and auth page HTML are loaded dynamically. Existing event functionality remains in `static/app.js`.
 
 **Coursework note:** Seeded demo credentials are for local development only. Do not expose the demo app or database to the public internet without hardening authentication and session handling.
+
+## Discover page
+`templates/pages/discover.html` holds the Discover/Maybe List HTML. The existing JavaScript fetches events, applies filters, and renders event cards. Run `python app.py` and visit `/discover`.

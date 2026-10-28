@@ -72,6 +72,13 @@ class App(BaseHTTPRequestHandler):
             '/templates/footer.html': ROOT / 'templates' / 'footer.html',
             '/templates/pages/login.html': ROOT / 'templates' / 'pages' / 'login.html',
             '/templates/pages/register.html': ROOT / 'templates' / 'pages' / 'register.html',
+            '/templates/pages/discover.html': ROOT / 'templates' / 'pages' / 'discover.html',
+            '/templates/pages/event-details.html': ROOT / 'templates' / 'pages' / 'event-details.html',
+            '/templates/pages/booking.html': ROOT / 'templates' / 'pages' / 'booking.html',
+            '/templates/pages/confirmation.html': ROOT / 'templates' / 'pages' / 'confirmation.html',
+            '/templates/pages/ticket.html': ROOT / 'templates' / 'pages' / 'ticket.html',
+            '/templates/pages/my-tickets.html': ROOT / 'templates' / 'pages' / 'my-tickets.html',
+            '/templates/pages/admin.html': ROOT / 'templates' / 'pages' / 'admin.html',
         }
         if p.startswith('/templates/') and p not in templates:
             self.send_error(404, 'Template not found')

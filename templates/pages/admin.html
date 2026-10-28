@@ -1,0 +1,25 @@
+<main class="page admin-dashboard">
+  <div class="eyebrow">AFTER HOURS / ADMINISTRATION</div>
+  <h1>Behind the scenes.</h1>
+  <p class="intro">Manage the people and events that make the nights happen.</p>
+  <div class="admin-stats" aria-label="Platform overview">
+    <div class="panel admin-stat"><span>Registered users</span><strong id="admin-user-count">—</strong></div>
+    <div class="panel admin-stat"><span>Hosts</span><strong id="admin-host-count">—</strong></div>
+    <div class="panel admin-stat"><span>Published events</span><strong id="admin-event-count">—</strong></div>
+  </div>
+  <div class="subnav">
+    <a href="/host" data-link>Manage all events ↗</a>
+    <a href="/checkin" data-link>Door check-in ↗</a>
+    <a href="/discover" data-link>View public events ↗</a>
+  </div>
+  <section aria-labelledby="admin-users-heading">
+    <h2 id="admin-users-heading">User management</h2>
+    <p class="muted">Change roles for registered accounts. Your own role cannot be changed here.</p>
+    <div class="panel tablewrap">
+      <table>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead>
+        <tbody id="admin-users-body"><tr><td colspan="3">Loading users…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>

@@ -64,7 +64,7 @@ function shell() {
     if (!savedLink || !guestNav || !userNav) return;
     savedLink.textContent = `The Maybe List ♡ ${saves.length || ""}`;
     guestNav.style.display = me ? "none" : "contents";
-    userNav.innerHTML = me ? `<a href="/tickets" data-link>My Tickets</a>${["host", "admin"].includes(me.role) ? '<a href="/host" data-link class="optional">Host studio</a>' : ""}<a class="outline" href="/profile" data-link>${esc(me.name.split(" ")[0])}</a>` : "";
+    userNav.innerHTML = me ? `<a href="/tickets" data-link>My Tickets</a>${me.role === "admin" ? '<a href="/admin" data-link class="optional">Admin</a>' : ""}${["host", "admin"].includes(me.role) ? '<a href="/host" data-link class="optional">Host studio</a>' : ""}<a class="outline" href="/profile" data-link>${esc(me.name.split(" ")[0])}</a>` : "";
 }
 async function loadPageTemplate(name) {
     const response = await fetch(`/templates/pages/${name}.html`);
@@ -143,26 +143,33 @@ app.addEventListener("click", async (e) => {
         notify(err.message);
     }
 });
-function discover(savedOnly = false) {
-    page(savedOnly ? "The Maybe List" : "What\u2019s your mood tonight?", savedOnly ? "Less forgetting the plan. More making it happen." : "A few very good reasons to leave the house.", `<div class="searchbar"><input id="search" aria-label="Search events" placeholder="Search by event or venue…" value="${esc(search)}"><select id="category" aria-label="Event category"><option value="all">Every kind of night</option>${[
-        "music",
-        "cinema",
-        "comedy",
-        "social",
-        "arts"
-    ].map(c => `<option value="${c}" ${filter === c ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("")}</select><select id="when" aria-label="Event date"><option value="all">Any date</option><option value="week">Next 7 days</option><option value="month">Next 30 days</option></select></div><div id="results"></div>`);
-    document.querySelector("#when").value = when;
+async function discover(savedOnly = false) {
+    await loadPageTemplate("discover");
+    document.title = (savedOnly ? "The Maybe List" : "Discover") + " · After Hours";
+    document.querySelector("#discover-title").textContent = savedOnly ? "The Maybe List" : "What’s your mood tonight?";
+    document.querySelector("#discover-intro").textContent = savedOnly ? "Less forgetting the plan. More making it happen." : "A few very good reasons to leave the house.";
+    const searchInput = document.querySelector("#search");
+    const categorySelect = document.querySelector("#category");
+    const whenSelect = document.querySelector("#when");
+    searchInput.value = search;
+    categorySelect.value = filter;
+    whenSelect.value = when;
     const update = () => {
-        search = document.querySelector("#search").value;
-        filter = document.querySelector("#category").value;
-        when = document.querySelector("#when").value;
+        search = searchInput.value;
+        filter = categorySelect.value;
+        when = whenSelect.value;
         const days = when === "week" ? 7 : when === "month" ? 30 : null;
         const now = new Date();
-        document.querySelector("#results").innerHTML = cards(events.filter(e => (!savedOnly || saves.includes(e.id)) && (filter === "all" || e.category === filter) && (`${e.title} ${e.venue} ${e.description}`.toLowerCase().includes(search.toLowerCase())) && (!days || (new Date(e.date) >= now && new Date(e.date) <= new Date(+now + days * 86400000)))));
+        document.querySelector("#results").innerHTML = cards(events.filter(e =>
+            (!savedOnly || saves.includes(e.id)) &&
+            (filter === "all" || e.category === filter) &&
+            (`${e.title} ${e.venue} ${e.description}`.toLowerCase().includes(search.toLowerCase())) &&
+            (!days || (new Date(e.date) >= now && new Date(e.date) <= new Date(+now + days * 86400000)))
+        ));
     };
-    document.querySelector("#search").oninput = update;
-    document.querySelector("#category").onchange = update;
-    document.querySelector("#when").onchange = update;
+    searchInput.oninput = update;
+    categorySelect.onchange = update;
+    whenSelect.onchange = update;
     update();
 }
 async function render() {
@@ -174,10 +181,10 @@ async function render() {
             return;
         }
         if (path === "/discover")
-            return discover();
+            return await discover();
         if (path === "/saved") {
             if (auth())
-                discover(true);
+                await discover(true);
             return;
         }
         if (path === "/login" || path === "/signup") {
@@ -199,30 +206,43 @@ async function render() {
         let match = path.match(/^\/events\/(\d+)$/);
         if (match) {
             const e = events.find(e => e.id === +match[1]);
-            if (!e)
-                return page("Night not found", "This event may be unavailable.", "<a class=\"cta\" href=\"/discover\" data-link>Explore other nights \u2197</a>");
-            document.title = e.title + " \u00B7 After Hours";
-            app.innerHTML = `<main class="page"><a href="/discover" data-link class="muted">← Back to discover</a><div class="eventhero" style="margin-top:30px"><img src="${img(e)}" alt="Atmosphere for ${esc(e.title)}"><div><div class="eyebrow">${esc(e.category)}</div><h1>${esc(e.title)}</h1><p>${esc(e.description)}</p><p class="muted">${date(e.date)}<br>${esc(e.venue)}<br>Hosted by ${esc(e.host)}</p><div class="row"><span class="pill">${Math.max(0, e.capacity - e.booked)} places left</span><b>${money(e.price)} per ticket</b></div><a class="cta" href="/book/${e.id}" data-link>${e.capacity > e.booked ? "Book your night \u2197" : "View availability"}</a> <button class="outline" data-save="${e.id}">${saves.includes(e.id) ? "Saved \u2665" : "Save \u2661"}</button><p style="font-size:11px;color:var(--muted)">Fictional event · Simulated booking · No payment required</p></div></div></main>`;
+            if (!e) return page("Night not found", "This event may be unavailable.", '<a class="cta" href="/discover" data-link>Explore other nights ↗</a>');
+            await loadPageTemplate("event-details");
+            document.title = e.title + " · After Hours";
+            const image = document.querySelector("#event-image");
+            image.src = img(e);
+            image.alt = "Atmosphere for " + e.title;
+            document.querySelector("#event-category").textContent = e.category;
+            document.querySelector("#event-title").textContent = e.title;
+            document.querySelector("#event-description").textContent = e.description;
+            const meta = document.querySelector("#event-meta");
+            meta.innerHTML = `${date(e.date)}<br>${esc(e.venue)}<br>Hosted by ${esc(e.host)}`;
+            document.querySelector("#event-availability").textContent = Math.max(0, e.capacity - e.booked) + " places left";
+            document.querySelector("#event-price").textContent = money(e.price) + " per ticket";
+            const bookLink = document.querySelector("#event-book");
+            bookLink.href = "/book/" + e.id;
+            bookLink.textContent = e.capacity > e.booked ? "Book your night ↗" : "View availability";
+            const saveButton = document.querySelector("#event-save");
+            saveButton.dataset.save = e.id;
+            saveButton.textContent = saves.includes(e.id) ? "Saved ♥" : "Save ♡";
             return;
         }
         match = path.match(/^\/book\/(\d+)$/);
         if (match) {
-            if (!auth())
-                return;
+            if (!auth()) return;
             const e = events.find(e => e.id === +match[1]);
-            if (!e)
-                return page("Night unavailable", "Please choose another event.", "");
+            if (!e) return page("Night unavailable", "Please choose another event.", "");
+            await loadPageTemplate("booking");
+            document.title = "Book " + e.title + " · After Hours";
+            document.querySelector("#booking-intro").textContent = e.title;
             const left = e.capacity - e.booked;
-            page("Make it a date.", esc(e.title), left <= 0 ? "<p class=\"panel\">This event is sold out.</p>" : `<form id="bookForm" class="panel narrow"><h2 style="font-size:28px">${esc(e.title)}</h2><p>${date(e.date)}<br>${esc(e.venue)}</p><label>Tickets<select name="quantity" id="quantity">${Array.from({
-                length: Math.min(6, left)
-            }, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select></label><p>Total: <b id="total">${money(e.price)}</b></p><p class="muted">Booked as ${esc(me.name)}. This is a simulated booking; no payment details are collected.</p><button class="cta" type="submit">Confirm booking ↗</button></form>`);
+            document.querySelector("#booking-content").innerHTML = left <= 0
+                ? '<p class="panel">This event is sold out.</p>'
+                : `<form id="bookForm" class="panel narrow"><h2 style="font-size:28px">${esc(e.title)}</h2><p>${date(e.date)}<br>${esc(e.venue)}</p><label>Tickets<select name="quantity" id="quantity">${Array.from({length: Math.min(6, left)}, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select></label><p>Total: <b id="total">${money(e.price)}</b></p><p class="muted">Booked as ${esc(me.name)}. This is a simulated booking; no payment details are collected.</p><button class="cta" type="submit">Confirm booking ↗</button></form>`;
             if (left > 0) {
-                document.querySelector("#quantity").onchange = e2 => document.querySelector("#total").textContent = money(e.price * +e2.target.value);
-                bindForm("bookForm", async (d) => {
-                    const b = await api("/bookings", "POST", {
-                        event_id: e.id,
-                        quantity: +d.quantity
-                    });
+                document.querySelector("#quantity").onchange = ev => document.querySelector("#total").textContent = money(e.price * +ev.target.value);
+                bindForm("bookForm", async d => {
+                    const b = await api("/bookings", "POST", {event_id: e.id, quantity: +d.quantity});
                     await refresh();
                     go("/confirmation/" + b.id);
                 });
@@ -236,13 +256,18 @@ async function render() {
             match = path.match(/^\/(ticket|confirmation)\/(\d+)$/);
             if (match) {
                 const b = bookings.find(b => b.id === +match[2]);
-                if (!b)
-                    return page("Ticket not found", "This booking is not available for your account.", "");
-                page(match[1] === "confirmation" ? "You\u2019re going out." : "Your ticket", match[1] === "confirmation" ? "The plan is officially a plan. Your booking is saved in My Tickets." : "Present this booking reference to the host at the door.", `<div class="ticketbox narrow"><div class="eyebrow" style="color:#65394e">AFTER HOURS / ${esc(b.status)}</div><h2>${esc(b.title)}</h2><p>${date(b.date)}<br>${esc(b.venue)}</p><p>${b.quantity} guest(s) · ${esc(me.name)} · ${money(b.price * b.quantity)}</p><hr><p>Booking #${b.id}</p><p class="ticketref">${esc(b.token)}</p><p>${b.checked_in ? "\u2713 Checked in" : b.status === "cancelled" ? "Cancelled \u2014 not valid for entry" : "Ready for check-in"}</p></div><div class="row no-print"><button class="outline" id="print">Print ticket</button><a href="/tickets" data-link>My Tickets ↗</a></div>`);
+                if (!b) return page("Ticket not found", "This booking is not available for your account.", "");
+                await loadPageTemplate(match[1] === "confirmation" ? "confirmation" : "ticket");
+                document.title = (match[1] === "confirmation" ? "Booking confirmed" : "Your ticket") + " · After Hours";
+                document.querySelector("#booking-ticket").innerHTML = `<div class="ticketbox narrow"><div class="eyebrow" style="color:#65394e">AFTER HOURS / ${esc(b.status)}</div><h2>${esc(b.title)}</h2><p>${date(b.date)}<br>${esc(b.venue)}</p><p>${b.quantity} guest(s) · ${esc(me.name)} · ${money(b.price * b.quantity)}</p><hr><p>Booking #${b.id}</p><p class="ticketref">${esc(b.token)}</p><p>${b.checked_in ? "✓ Checked in" : b.status === "cancelled" ? "Cancelled — not valid for entry" : "Ready for check-in"}</p></div>`;
                 document.querySelector("#print").onclick = () => window.print();
                 return;
             }
-            page("My Tickets", "Good nights, all in one place.", bookings.length ? bookings.map(b => `<div class="panel"><div class="row between"><div><span class="status">${esc(b.status)} ${b.checked_in ? "\u00B7 checked in" : ""}</span><h2 style="font-size:29px;margin-top:8px">${esc(b.title)}</h2><p class="muted">${date(b.date)} · ${esc(b.venue)}<br>${b.quantity} ticket(s) · ${money(b.price * b.quantity)}</p></div><div class="row"><a class="outline" href="/ticket/${b.id}" data-link>View ticket</a>${b.status === "confirmed" && !b.checked_in ? `<button class="mini danger" data-cancel="${b.id}">Cancel booking</button>` : ""}</div></div></div>`).join("") : "<div class=\"panel\"><p>No tickets yet. Let\u2019s find your next night.</p><a class=\"cta\" href=\"/discover\" data-link>Discover events \u2197</a></div>");
+            await loadPageTemplate("my-tickets");
+            document.title = "My Tickets · After Hours";
+            document.querySelector("#tickets-list").innerHTML = bookings.length
+                ? bookings.map(b => `<div class="panel"><div class="row between"><div><span class="status">${esc(b.status)} ${b.checked_in ? "· checked in" : ""}</span><h2 style="font-size:29px;margin-top:8px">${esc(b.title)}</h2><p class="muted">${date(b.date)} · ${esc(b.venue)}<br>${b.quantity} ticket(s) · ${money(b.price * b.quantity)}</p></div><div class="row"><a class="outline" href="/ticket/${b.id}" data-link>View ticket</a>${b.status === "confirmed" && !b.checked_in ? `<button class="mini danger" data-cancel="${b.id}">Cancel booking</button>` : ""}</div></div></div>`).join("")
+                : '<div class="panel"><p>No tickets yet. Let’s find your next night.</p><a class="cta" href="/discover" data-link>Discover events ↗</a></div>';
             document.querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => {
                 if (!confirm("Cancel this booking? Your tickets will no longer be valid."))
                     return;
@@ -390,27 +415,27 @@ async function render() {
             return;
         }
         if (path === "/admin") {
-            if (!auth([
-                "admin"
-            ]))
-                return;
+            if (!auth(["admin"])) return;
+            await loadPageTemplate("admin");
+            document.title = "Administration · After Hours";
             const users = await api("/admin/users");
-            page("Behind the scenes.", "Manage the people who make the nights happen.", `<div class="subnav"><a href="/host" data-link>All events</a><a href="/checkin" data-link>Door check-in</a></div><div class="panel tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>${users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select data-role="${u.id}" aria-label="Role for ${esc(u.name)}" ${u.id === me.id ? "disabled" : ""}>${[
-                "guest",
-                "host",
-                "admin"
-            ].map(r => `<option ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table></div>`);
-            document.querySelectorAll("[data-role]").forEach(s => s.onchange = async () => {
-                try {
-                    await api("/admin/users/" + s.dataset.role, "PATCH", {
-                        role: s.value
-                    });
-                    notify("Role updated.");
-                }
-                catch (e) {
-                    notify(e.message);
-                    render();
-                }
+            document.querySelector("#admin-user-count").textContent = users.length;
+            document.querySelector("#admin-host-count").textContent = users.filter(u => u.role === "host").length;
+            document.querySelector("#admin-event-count").textContent = events.filter(e => e.status === "published").length;
+            const tbody = document.querySelector("#admin-users-body");
+            tbody.innerHTML = users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select data-role="${u.id}" aria-label="Role for ${esc(u.name)}" ${u.id === me.id ? "disabled" : ""}>${["guest", "host", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></td></tr>`).join("");
+            tbody.querySelectorAll("[data-role]").forEach(select => {
+                select.addEventListener("change", async () => {
+                    select.disabled = true;
+                    try {
+                        await api("/admin/users/" + select.dataset.role, "PATCH", {role: select.value});
+                        notify("Role updated.");
+                        await render();
+                    } catch (error) {
+                        notify(error.message);
+                        await render();
+                    }
+                });
             });
             return;
         }

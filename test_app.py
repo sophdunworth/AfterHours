@@ -37,6 +37,19 @@ class Flows(unittest.TestCase):
         self.assertEqual(code, 200)
         return h['set-cookie'].split(';')[0]
 
+    def test_admin_page_and_role_access(self):
+        code, html, _ = self.req('/templates/pages/admin.html')
+        self.assertEqual(code, 200)
+        self.assertIn(b'admin-users-body', html)
+        self.assertEqual(self.req('/api/admin/users')[0], 403)
+        guest = self.login('guest@afterhours.local')
+        self.assertEqual(self.req('/api/admin/users', cookie=guest)[0], 403)
+        admin = self.login('admin@afterhours.local')
+        code, users, _ = self.req('/api/admin/users', cookie=admin)
+        self.assertEqual(code, 200)
+        self.assertGreaterEqual(len(users), 3)
+        self.assertEqual(self.req('/api/admin/users/1', 'PATCH', {'role': 'host'}, admin)[0], 200)
+
     def test_guest_booking_and_host_checkin(self):
         g = self.login('guest@afterhours.local')
         h = self.login('host@afterhours.local')
@@ -85,7 +98,7 @@ class Flows(unittest.TestCase):
         self.assertEqual(self.req('/api/login', 'POST', {'email': 'guest@afterhours.local', 'password': 'wrongpass'})[0], 400)
         self.req('/api/logout', 'POST', {}, g)
         self.assertIsNone(self.req('/api/me', cookie=g)[1])
-        for path in ['/', '/discover', '/saved', '/login', '/signup', '/events/1', '/book/1', '/tickets', '/host', '/host/new', '/admin', '/profile', '/help', '/privacy', '/terms', '/styles.css', '/app.js']:
+        for path in ['/', '/discover', '/saved', '/login', '/signup', '/events/1', '/book/1', '/tickets', '/host', '/host/new', '/admin', '/profile', '/help', '/privacy', '/terms', '/styles.css', '/app.js', '/templates/pages/discover.html', '/templates/pages/event-details.html', '/templates/pages/booking.html', '/templates/pages/confirmation.html', '/templates/pages/ticket.html', '/templates/pages/my-tickets.html']:
             self.assertEqual(self.req(path)[0], 200, path)
 if __name__ == '__main__':
     unittest.main()
