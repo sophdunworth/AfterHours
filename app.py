@@ -28,6 +28,16 @@ def init():
     DB.parent.mkdir(exist_ok=True)
     with connect() as c:
         c.executescript("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'guest');\nCREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,host_id INTEGER REFERENCES users(id),title TEXT NOT NULL,category TEXT NOT NULL,date TEXT NOT NULL,venue TEXT NOT NULL,price INTEGER NOT NULL,capacity INTEGER NOT NULL,description TEXT NOT NULL,image TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'published');\nCREATE TABLE IF NOT EXISTS saves(user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,PRIMARY KEY(user_id,event_id));\nCREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),event_id INTEGER REFERENCES events(id),quantity INTEGER NOT NULL,token TEXT UNIQUE NOT NULL,status TEXT NOT NULL DEFAULT 'confirmed',created TEXT NOT NULL,checked_in INTEGER NOT NULL DEFAULT 0);\nCREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY,actor_id INTEGER,action TEXT NOT NULL,target_type TEXT NOT NULL,target_id INTEGER,details TEXT NOT NULL DEFAULT '',created TEXT NOT NULL);")
+        c.execute("""CREATE TABLE IF NOT EXISTS host_requests (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+            created TEXT NOT NULL,
+            reviewed_by INTEGER REFERENCES users(id),
+            reviewed_at TEXT,
+            UNIQUE(user_id, status)
+        )""")
         if not c.execute('SELECT id FROM users LIMIT 1').fetchone():
             for name, email, role in [('Alex Reader', 'guest@afterhours.local', 'guest'), ('Jamie Host', 'host@afterhours.local', 'host'), ('Morgan Admin', 'admin@afterhours.local', 'admin')]:
                 c.execute('INSERT INTO users(name,email,password,role) VALUES(?,?,?,?)', (name, email, password_hash('AfterHours2026!'), role))
@@ -122,6 +132,50 @@ class App(BaseHTTPRequestHandler):
                         raise PermissionError('Please log in to continue.')
                     if roles and user['role'] not in roles:
                         raise PermissionError('This page is for hosts or administrators.')
+                if p == '/api/host-request' and method == 'GET':
+                    require()
+                    row = c.execute('SELECT id,reason,status,created,reviewed_at FROM host_requests WHERE user_id=? ORDER BY id DESC LIMIT 1', (user['id'],)).fetchone()
+                    return self.reply(dict(row) if row else None)
+                if p == '/api/host-request' and method == 'POST':
+                    require(('guest',))
+                    reason = str(data.get('reason', '')).strip()
+                    if not 20 <= len(reason) <= 1000:
+                        raise ValueError('Please enter a reason between 20 and 1000 characters.')
+                    pending = c.execute("SELECT id FROM host_requests WHERE user_id=? AND status='pending'", (user['id'],)).fetchone()
+                    if pending:
+                        raise ValueError('You already have a pending request.')
+                    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+                    # Replace a previous rejected request rather than violating UNIQUE(user_id,status).
+                    c.execute("DELETE FROM host_requests WHERE user_id=? AND status='rejected'", (user['id'],))
+                    c.execute('INSERT INTO host_requests(user_id,reason,status,created) VALUES(?,?,?,?)', (user['id'],reason,'pending',now))
+                    return self.reply({'ok': True, 'status': 'pending'}, 201)
+                if p == '/api/admin/host-requests' and method == 'GET':
+                    require(('admin',))
+                    rows = c.execute("""SELECT r.id,r.user_id,r.reason,r.status,r.created,
+                        u.name,u.email,u.role FROM host_requests r JOIN users u ON u.id=r.user_id
+                        ORDER BY CASE WHEN r.status='pending' THEN 0 ELSE 1 END,r.id DESC LIMIT 200""").fetchall()
+                    return self.reply([dict(row) for row in rows])
+                m = re.fullmatch(r'/api/admin/host-requests/(\d+)/review', p)
+                if m and method == 'PATCH':
+                    require(('admin',))
+                    decision = data.get('decision')
+                    if decision not in ('approved','rejected'):
+                        raise ValueError('Choose approved or rejected.')
+                    request = c.execute('SELECT * FROM host_requests WHERE id=?', (int(m[1]),)).fetchone()
+                    if not request:
+                        return self.reply({'error':'Request not found.'},404)
+                    if request['status'] != 'pending':
+                        raise ValueError('This request has already been reviewed.')
+                    target = c.execute('SELECT role FROM users WHERE id=?', (request['user_id'],)).fetchone()
+                    if not target or target['role'] != 'guest':
+                        raise ValueError('Only guest accounts can be approved as hosts.')
+                    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+                    c.execute('UPDATE host_requests SET status=?,reviewed_by=?,reviewed_at=? WHERE id=?',
+                              (decision,user['id'],now,request['id']))
+                    if decision == 'approved':
+                        c.execute("UPDATE users SET role='host' WHERE id=? AND role='guest'", (request['user_id'],))
+                    audit(c,user['id'],'host_request_'+decision,'user',request['user_id'],f'request #{request["id"]}')
+                    return self.reply({'ok':True,'status':decision})
                 if p == '/api/me' and method == 'GET':
                     return self.reply(dict(user) if user else None)
                 if p in ('/api/login', '/api/signup') and method == 'POST':
@@ -131,7 +185,7 @@ class App(BaseHTTPRequestHandler):
                         name = str(data.get('name', '')).strip()
                         if not name or '@' not in email or len(pw) < 8:
                             raise ValueError('Enter your name, a valid email and a password of at least 8 characters.')
-                        role = 'host' if data.get('role') == 'host' else 'guest'
+                        role = 'guest'  # Host access is granted only after admin approval
                         c.execute('INSERT INTO users(name,email,password,role) VALUES(?,?,?,?)', (name, email, password_hash(pw), role))
                     found = c.execute('SELECT * FROM users WHERE email=?', (email,)).fetchone()
                     if not found or not verify(pw, found['password']):

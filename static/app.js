@@ -296,6 +296,24 @@ async function render() {
                 notify("Profile updated.");
                 render();
             });
+            if (me.role === "guest") {
+                const request = await api("/host-request");
+                const area = document.createElement("section");
+                area.className = "panel narrow";
+                if (request?.status === "pending") {
+                    area.innerHTML = `<h2>Become a host</h2><p>Your request is awaiting administrator review.</p><p class="muted">Submitted: ${esc(request.created)}</p>`;
+                } else {
+                    area.innerHTML = `<h2>Become a host</h2>${request?.status === "rejected" ? '<p>Your previous request was declined. You can submit another application.</p>' : '<p>Want to organise events on After Hours? Apply for Host access.</p>'}<form id="hostRequestForm"><label>Why would you like to host events?<textarea name="reason" required minlength="20" maxlength="1000" rows="5" placeholder="Tell us about the events you plan to organise"></textarea></label><button class="cta" type="submit">Request Host Access ↗</button></form>`;
+                }
+                document.querySelector("#app main")?.appendChild(area);
+                if (!document.querySelector("#app main")) app.appendChild(area);
+                if (!request || request.status === "rejected") {
+                    bindForm("hostRequestForm", async d => {
+                        await api("/host-request", "POST", d);
+                        notify("Host request submitted."); await render();
+                    });
+                }
+            }
             document.querySelector("#logout").onclick = async () => {
                 await api("/logout", "POST", {});
                 await refresh();
@@ -460,6 +478,16 @@ async function render() {
                 } catch (error) { button.disabled = false; notify(error.message); }
             }));
             document.getElementById("admin-bookings-body").innerHTML = bookings.map(b => `<tr><td>#${b.id}</td><td>${esc(b.user_name)}<br><small>${esc(b.user_email)}</small></td><td>${esc(b.event_title)}</td><td>${b.quantity}</td><td>${esc(b.status)}</td><td>${b.checked_in ? "Yes" : "No"}</td></tr>`).join("") || '<tr><td colspan="6">No bookings yet.</td></tr>';
+            const hostRequests = await api("/admin/host-requests");
+            document.getElementById("admin-host-requests-body").innerHTML = hostRequests.map(r => `<tr><td>${esc(r.name)}<br><small>${esc(r.email)}</small></td><td>${esc(r.reason)}</td><td>${esc(r.created)}</td><td>${esc(r.status)}</td><td>${r.status === "pending" ? `<button class="mini" data-host-request="${r.id}" data-decision="approved">Approve</button> <button class="mini danger" data-host-request="${r.id}" data-decision="rejected">Reject</button>` : "—"}</td></tr>`).join("") || '<tr><td colspan="5">No host applications.</td></tr>';
+            document.querySelectorAll("[data-host-request]").forEach(button => button.addEventListener("click", async () => {
+                if (!confirm(`${button.dataset.decision === "approved" ? "Approve" : "Reject"} this Host request?`)) return;
+                button.disabled = true;
+                try {
+                    await api(`/admin/host-requests/${button.dataset.hostRequest}/review`, "PATCH", {decision: button.dataset.decision});
+                    notify("Host request reviewed and logged."); await refresh(); await render();
+                } catch (error) { button.disabled = false; notify(error.message); }
+            }));
             document.getElementById("admin-audit-body").innerHTML = logs.map(a => `<tr><td>${esc(a.created)}</td><td>${esc(a.actor_email)}</td><td>${esc(a.action)}</td><td>${esc(a.target_type)} #${a.target_id}</td><td>${esc(a.details)}</td></tr>`).join("") || '<tr><td colspan="5">No actions logged yet.</td></tr>';
             return;
         }
