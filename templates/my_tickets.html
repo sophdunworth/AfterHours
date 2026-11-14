@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% block content %}
 <h1>My Tickets</h1>
+<form method="post" action="{{ url_for('sample_ticket') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Add sample ticket (local testing)</button></form>
 {% for ticket in tickets %}
   <article class="ticket-card">
     <h2>{{ ticket.event_name }}</h2>

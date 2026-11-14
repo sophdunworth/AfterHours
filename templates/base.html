@@ -1,12 +1,1 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AfterHours</title><link rel="stylesheet" href="{{ url_for('static', filename='ticket_transfer.css') }}"></head>
-<body><header><a href="/">AfterHours</a><nav>
-<a href="{{ url_for('ticket_transfer.my_tickets') }}">My Tickets</a>
-<a href="{{ url_for('ticket_transfer.notifications') }}">🔔 Notifications ({{ unread_notifications }})</a>
-</nav></header><main>
-{% with messages = get_flashed_messages(with_categories=true) %}
-{% for category, message in messages %}<p class="flash {{ category }}">{{ message }}</p>{% endfor %}
-{% endwith %}
-{% block content %}{% endblock %}
-</main></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AfterHours</title><link rel="stylesheet" href="{{ url_for('static',filename='ticket_transfer.css') }}"></head><body><header><a href="{{ url_for('index') }}">AFTER HOURS</a><nav>{% if session.get('user_id') %}<a href="{{ url_for('ticket_transfer.my_tickets') }}">My Tickets</a><a href="{{ url_for('ticket_transfer.notifications') }}">🔔 Notifications ({{ unread_notifications }})</a><form method="post" action="{{ url_for('logout') }}" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Log out</button></form>{% else %}<a href="{{ url_for('login') }}">Login</a><a href="{{ url_for('register') }}">Register</a>{% endif %}</nav></header><main>{% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<p class="flash {{ category }}">{{ message }}</p>{% endfor %}{% endwith %}{% block content %}{% endblock %}</main></body></html>
