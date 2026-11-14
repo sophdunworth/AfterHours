@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>My Tickets</h1>
+{% for ticket in tickets %}
+  <article class="ticket-card">
+    <h2>{{ ticket.event_name }}</h2>
+    <p>Status: {{ ticket.status }}</p>
+    {% if ticket.status == 'active' %}
+      <a href="{{ url_for('ticket_transfer.transfer_ticket', ticket_id=ticket.id) }}">Transfer Ticket</a>
+    {% endif %}
+  </article>
+{% else %}<p>You do not have any tickets yet.</p>{% endfor %}
+{% endblock %}

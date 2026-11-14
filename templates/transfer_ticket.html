@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Transfer Ticket</h1>
+<p>Event: {{ ticket.event_name }}</p>
+<p>This transfers ownership immediately. You will no longer be able to use this ticket.</p>
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="recipient_email">Recipient's registered email</label>
+  <input id="recipient_email" type="email" name="recipient_email" maxlength="254" required>
+  <button type="submit">Confirm Transfer</button>
+</form>
+{% endblock %}

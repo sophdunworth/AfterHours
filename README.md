@@ -1,103 +1,48 @@
-# After Hours
+# AfterHours — Ticket Transfer + Notifications
 
-A complete local v0 coursework baseline for the Cherry After Dark event platform. Includes a browser interface, a Python server and a persistent SQLite database. All demo events, venues and people are fictional. Payments and email are simulated or absent as described below.
+## Quick standalone test
+1. Open a terminal in this folder.
+2. Run `pip install -r requirements.txt`.
+3. Run `python demo_app.py`.
+4. Visit `http://127.0.0.1:5000` and select Alice. Open **My Tickets**, transfer ticket 1 to `bob@example.com`.
+5. Return to `/`, select Bob and open **Notifications** and **My Tickets**.
 
-## Folder layout
+**The demo login route is insecure by design and must NOT be copied into your real app.** The demo also uses a development-only secret; configure a random secret in production. Do not deploy Flask debug mode.
 
-```text
-after-hours-app/
-├── app.py              Server and database
-├── test_app.py         Functional tests
-├── requirements.txt    Python requirements
-├── start.sh            Start on Mac or Linux
-├── start.bat           Start on Windows
-├── README.md           Setup and project guide
-├── AI_USAGE.md         AI provenance and checks
-├── .gitignore          Files excluded from Git
-├── static/
-│   ├── index.html      Page shell
-│   ├── styles.css      Colours and page styling
-│   └── app.js          All pages and interactions
-└── data/               Database created on first run
+## Integrating with your existing Flask app
+This is an adaptable starter, NOT a drop-in patch for an unknown schema.
+
+1. Copy `ticket_transfer.py` next to your existing `app.py`.
+2. Copy the three feature templates to `templates/`.
+3. Merge the **notification bell** and flash-message sections of the included `base.html` into your existing `base.html` / `header.html` instead of replacing your layout. If your templates extend another file, change their `{% extends 'base.html' %}` line.
+4. Copy `static/ticket_transfer.css` to your app's `static/` folder and link it in your existing layout.
+5. Install `Flask-WTF` and set up CSRF protection on the Flask app:
+
+```python
+from flask_wtf.csrf import CSRFProtect
+from ticket_transfer import transfer_bp, init_transfer_tables
+CSRFProtect(app)
+app.register_blueprint(transfer_bp)
+# Set app.config['DATABASE'] to the SQLite file your app already uses.
+# After users and tickets tables exist, run once inside app.app_context():
+init_transfer_tables()
 ```
 
-## Start
+6. Adjust SQL in `ticket_transfer.py` to match your actual schema. This starter expects:
 
-Requires Python 3.10 or newer with SQLite and `hashlib.scrypt` support. No third-party Python packages, Node installation or build step are needed.
+- `users(id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL)`
+- `tickets(id INTEGER PRIMARY KEY, owner_id INTEGER, event_name TEXT, status TEXT)`
+- `status='active'` for transferable tickets
+- login stores `session['user_id']`
 
-1. Extract the whole project folder.
-2. Open a terminal in that folder.
-3. Run `python3 app.py` (Windows: `py app.py`).
-4. Open http://127.0.0.1:8740 in your browser.
-5. Stop with Ctrl+C. The database stays on disk; login sessions end on restart.
+If your existing bookings are stored in a `bookings` table, update the SQL to transfer **one individual ticket** rather than an entire multi-ticket booking. Keep event capacity unchanged and preserve the ticket's unique ID / QR code so it cannot be redeemed twice. If your app uses SQLAlchemy or MySQL, rewrite the database layer accordingly.
 
-On macOS/Linux you can also run `sh start.sh`. On Windows, run `start.bat`.
-If port 8740 is occupied, set `PORT` to a different port before starting.
-Opening `static/index.html` directly will not work: the server supplies the database and account APIs.
+7. **Do not run `demo_app.py` as your production app.** The demo database is separate and is not your real bookings database.
 
-## Demo accounts
-
-| Account | Email | Password |
-| --- | --- | --- |
-| Guest | guest@afterhours.local | AfterHours2026! |
-| Host | host@afterhours.local | AfterHours2026! |
-| Administrator | admin@afterhours.local | AfterHours2026! |
-
-New users can register as guests or hosts. Administrator roles are assigned through the administrator page. These credentials are seeded for isolated local demonstrations.
-
-## Pages and working flows
-
-- Home `/`: branded hero, featured events, editorial section and complete footer.
-- Discover `/discover`: live search plus category and date filters.
-- Event `/events/{id}`: description, host, venue, date, price and remaining capacity.
-- Maybe List `/saved`: database-backed favourites.
-- Register `/signup`, log in `/login`, log out through `/profile`.
-- Booking `/book/{id}`: quantity selection, calculated total and confirmation.
-- Confirmation `/confirmation/{id}` and printable ticket `/ticket/{id}`.
-- My Tickets `/tickets`: booking history and cancellation before check-in.
-- Profile `/profile`: change display name and navigate to account tools.
-- Host studio `/host`: event list and booking counts.
-- Create `/host/new`, edit `/host/edit/{id}`: draft, publish, update or cancel events.
-- Delete events without booking history; cancel events that have booking history.
-- Attendees `/host/attendees/{id}`: guest names, quantities, status and arrival state.
-- Door check-in `/checkin`: validate a booking reference and mark the whole party admitted.
-- Administration `/admin`: list accounts and change roles; administrators also manage all events.
-- About `/about`, help `/help`, privacy information `/privacy`, demonstration terms `/terms`, and a not-found view.
-
-## Project files
-
-- `app.py`: HTTP server, API routes, database schema, synthetic data seed and account handling.
-- `static/index.html`: browser application shell.
-- `static/styles.css`: Cherry After Dark theme and responsive layouts.
-- `static/app.js`: page routing and interactions; navigation uses browser history.
-- `test_app.py`: functional route and lifecycle tests using isolated temporary databases.
-- `AI_USAGE.md`: record of generation and assistant-run checks, with student verification still pending.
-- `data/after-hours.sqlite3`: created automatically on first start, excluded from version control and the delivery archive.
-
-Core database tables: users, events, saves and bookings. Event prices are stored as integer cents. A booking has one reference for its entire quantity. Cancelling an event cancels its bookings. Cancelling a booking releases its capacity. An event with booking history is retained rather than deleted.
-
-## v0 scope and later work
-
-This is the functional baseline before dedicated security hardening. It does retain ordinary implementation hygiene: password hashing, parameterised queries, server-side ownership/role checks, escaped text and opaque session identifiers. No deliberately vulnerable code was requested or introduced.
-
-Not included: production deployment, real payments/refunds, email delivery, password reset, email verification, QR generation/camera scanning, ticket transfers, separate door-staff accounts, uploads, account deletion or account export. Tickets use a printable text reference for check-in. Cover photos are chosen from a curated list.
-
-Dedicated v1 work may cover CSRF protection, throttling, persistent and expiring sessions, account recovery, security headers, stronger invitation/staff policies, logging/audit controls and concurrency assurance. Do not treat their absence as a verified vulnerability finding: inspect, test and document evidence independently.
-
-The server binds only to 127.0.0.1. Its standard-library development HTTP server and demo accounts are for the local coursework environment. No public deployment has been made.
-
-Google Fonts and Unsplash images need an internet connection; system fonts still work offline. Images are illustrative atmosphere and are not evidence of actual venues. No image uploads or external event integrations are present.
-
-## Verification
-
-Run `python3 -m unittest -v test_app.py` (Windows: `py -m unittest -v test_app.py`). Tests use temporary databases, not your live demo data.
-
-The included suite covers guest booking, favourites, host check-in, repeat check-in handling, event creation/draft/publication/cancellation/deletion, capacity rejection, account registration, profile updates, administrator roles, logout and page serving. These functional tests do not constitute SAST, DAST or a complete security assessment.
-
-## Version history
-
-The delivered local Git repository includes a baseline commit and `v0` tag on the `v0` branch. Preserve it before adding v1 and v2. There is no GitHub remote configured. The ZIP includes the local Git metadata so the baseline history travels with the source.
-
-## Resetting demo data
-
-Stop the application first. Move `data/after-hours.sqlite3` to a backup location, then restart. A fresh database with the three demo accounts and six sample events is created. Moving it back restores the old data. Keep personal details out of the demo database.
+## Security notes
+- Transfer is atomic (`BEGIN IMMEDIATE`) and checks current ownership, active status and authenticated session.
+- All transfer forms use Flask-WTF CSRF tokens.
+- Notification reads are scoped to the logged-in user.
+- Audit records capture sender, recipient and UTC timestamp.
+- In production, consider confirmation/acceptance, transfer expiry, rate limits, notifications without exposing account existence, and policies for already-used, refunded, cancelled or checked-in tickets.
+- Test direct URL access, CSRF rejection, double-transfer attempts, invalid recipient, self-transfer, and ownership changes.
