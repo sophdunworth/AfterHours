@@ -377,12 +377,10 @@ class BookingHoldTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT user_id FROM bookings WHERE id=?', (booking_id,)).fetchone()[0], 2)
 
     def test_v0_missing_lifecycle_columns_migrates_without_deletion(self):
-        # Create an independent legacy database and close all connections before
-        # TemporaryDirectory removes it (required on Windows).
+        # Separate file models the older schema before lifecycle columns existed.
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'legacy.sqlite3'
-            legacy = sqlite3.connect(str(path))
-            try:
+            with sqlite3.connect(path) as legacy:
                 legacy.executescript("""
                     CREATE TABLE users(id INTEGER PRIMARY KEY);
                     CREATE TABLE events(id INTEGER PRIMARY KEY, price INTEGER NOT NULL);
@@ -392,24 +390,12 @@ class BookingHoldTests(unittest.TestCase):
                     INSERT INTO events VALUES(1,1200);
                     INSERT INTO bookings VALUES(99,1,1,2,'legacy-token','2025-01-01');
                 """)
-                legacy.commit()
-            finally:
-                legacy.close()
-
-            migrated = sqlite3.connect(str(path))
-            try:
-                migrated.row_factory = sqlite3.Row
-                migrated.execute('PRAGMA foreign_keys=ON')
-                booking.migrate(migrated)
-                migrated.commit()
-                row = migrated.execute(
-                    'SELECT id,quantity,status,checked_in,unit_price '
-                    'FROM bookings WHERE id=99'
-                ).fetchone()
-                self.assertIsNotNone(row)
+            with sqlite3.connect(path) as c:
+                c.row_factory = sqlite3.Row
+                c.execute('PRAGMA foreign_keys=ON')
+                booking.migrate(c)
+                row = c.execute('SELECT id,quantity,status,checked_in,unit_price FROM bookings WHERE id=99').fetchone()
                 self.assertEqual(tuple(row), (99, 2, 'confirmed', 0, 1200))
-            finally:
-                migrated.close()
 
 
 if __name__ == '__main__':

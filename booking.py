@@ -153,7 +153,7 @@ def migrate(c):
 
 
 def fields(data, *allowed):
-    if set(data) != set(allowed):
+    if not isinstance(data, dict) or set(data) != set(allowed):
         raise InputError('Check the submitted fields.')
 
 
@@ -164,7 +164,7 @@ def integer(value, minimum=1, maximum=2**53-1):
 
 
 def identifier(value):
-    if not re.fullmatch(r'[1-9][0-9]{0,15}', value):
+    if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,15}', value):
         raise InputError('Invalid record identifier.')
     return integer(int(value))
 
@@ -174,6 +174,13 @@ def text(value, maximum):
             or any(ord(ch) < 32 and ch not in '\n\t' or 0xD800 <= ord(ch) <= 0xDFFF for ch in value)):
         raise InputError(f'Enter text of up to {maximum} characters.')
     return value.strip()
+
+
+def valid_email(value):
+    """A conservative account-email format; no whitespace or control characters."""
+    return (isinstance(value, str) and 3 <= len(value) <= 254
+            and re.fullmatch(r'[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+', value) is not None
+            and all(len(part) <= 63 for part in value.rsplit('@', 1)[-1].split('.')))
 
 
 def event_start(value):
@@ -187,7 +194,9 @@ def event_values(data):
     title, venue, description = (text(data[key], limit) for key, limit in
                                  [('title', 120), ('venue', 160), ('description', 4000)])
     category, status = data['category'], data['status']
-    if category not in ('music', 'cinema', 'comedy', 'social', 'arts') or status not in ('draft', 'published', 'cancelled'):
+    if (not isinstance(category, str) or not isinstance(status, str)
+            or category not in ('music', 'cinema', 'comedy', 'social', 'arts')
+            or status not in ('draft', 'published', 'cancelled')):
         raise InputError('Choose a valid event category and status.')
     date, image, price = data['date'], data['image'], data['price']
     if not isinstance(date, str) or not re.fullmatch(r'20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}', date):
@@ -319,7 +328,7 @@ def change_hold(c, uid, hold_id, action, now, idempotency_key=None):
 def start_transfer(c, uid, booking_id, data, now):
     fields(data, 'email')
     email = text(data['email'], 254).lower()
-    if not re.fullmatch(r'[^\s@]+@[^\s@]+', email):
+    if not valid_email(email):
         raise InputError('Enter the recipient’s account email address.')
     row = c.execute("""
         SELECT b.status,b.checked_in,e.date,e.status AS event_status

@@ -106,7 +106,10 @@ class App(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def body(self):
-        length = int(self.headers.get('Content-Length', '0'))
+        raw_length = self.headers.get('Content-Length', '0')
+        if not re.fullmatch(r'[0-9]{1,7}', raw_length):
+            raise InputError('Invalid request length.')
+        length = int(raw_length)
         if not 0 <= length <= 100000:
             raise InputError('Request is too large.')
         if length and self.headers.get_content_type() != 'application/json':
@@ -114,7 +117,22 @@ class App(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         if len(raw) != length:
             raise InputError('Incomplete request body.')
-        data = json.loads(raw.decode('utf-8') or '{}')
+        def unique_pairs(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise InputError('Duplicate JSON fields are not allowed.')
+                result[key] = value
+            return result
+
+        def reject_constant(value):
+            raise InputError('Non-finite JSON numbers are not allowed.')
+
+        try:
+            data = json.loads(raw.decode('utf-8') or '{}',
+                              object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise InputError('Invalid JSON request body.') from None
         if not isinstance(data, dict):
             raise InputError('Expected a JSON object.')
         return data
@@ -167,11 +185,11 @@ class App(BaseHTTPRequestHandler):
         email, password = credentials(data)
         name = data.get('name', '')
         role = data.get('role', 'guest')
-        if role not in ('guest', 'host') or set(data) - {'email', 'password', 'name', 'role'}:
+        if not isinstance(role, str) or role not in ('guest', 'host') or set(data) - {'email', 'password', 'name', 'role'}:
             raise InputError('Choose a guest or host account.')
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
             raise InputError('Enter a name of up to 100 characters.')
-        if not re.fullmatch(r'[^\s@]+@[^\s@]+', email) or len(password) < 8:
+        if not booking.valid_email(email) or len(password) < 8:
             raise InputError('Enter a valid email and a password of at least 8 characters.')
         check_password(password)
         stored = password_hash(password)
@@ -195,6 +213,7 @@ class App(BaseHTTPRequestHandler):
 
     def admin_mfa(self, c, route, data, key, session):
         uid = session.user_id
+        booking.fields(data, 'code')
         pin = data.get('code', '')
         rate_limit('admin_mfa', [('account', uid, 8), ('address', self.client_address[0], 30)], uid)
         record = c.execute('SELECT * FROM admin_mfa WHERE user_id=?', (uid,)).fetchone()
@@ -233,6 +252,7 @@ class App(BaseHTTPRequestHandler):
         raise SecurityError('The code was rejected.', 403)
 
     def enroll_mfa(self, c, uid, key, data):
+        booking.fields(data, 'approval', 'secret', 'recovery_hashes', 'code')
         approval = data.get('approval')
         secret = data.get('secret')
         hashes = data.get('recovery_hashes')
@@ -331,6 +351,7 @@ class App(BaseHTTPRequestHandler):
                 if p == '/api/me' and method == 'GET':
                     return self.reply(dict(user) if user else None)
                 if p == '/api/login' and method == 'POST':
+                    booking.fields(data, 'email', 'password')
                     email, password = credentials(data)
                     rate_limit('login', [('account', digest(email), 10),
                                          ('address', self.client_address[0], 40)])
@@ -619,7 +640,10 @@ def credentials(data):
             or len(email) > 254 or len(password) > 256
             or any(0xD800 <= ord(ch) <= 0xDFFF for ch in email + password)):
         raise InputError('Check the submitted account details.')
-    return email.strip().lower(), password
+    email = email.strip().lower()
+    if not booking.valid_email(email):
+        raise InputError('Enter a valid email address.')
+    return email, password
 
 
 def totp_step(secret, code):
