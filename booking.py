@@ -17,6 +17,32 @@ OCCUPANCY = """
     + (SELECT COALESCE(SUM(quantity),0) FROM holds
        WHERE event_id=e.id AND state='active' AND expires>?)
 """
+# Explicit lifecycle definitions. Legacy v0 bookings are confirmed by default.
+HOLD_TRANSITIONS = {'active': frozenset({'confirmed', 'cancelled', 'expired'}),
+                    'confirmed': frozenset(), 'cancelled': frozenset(), 'expired': frozenset()}
+BOOKING_TRANSITIONS = {'confirmed': frozenset({'cancelled'}), 'cancelled': frozenset()}
+TRANSFER_TRANSITIONS = {'pending': frozenset({'accepted', 'cancelled', 'expired'}),
+                        'accepted': frozenset(), 'cancelled': frozenset(), 'expired': frozenset()}
+CHECKIN_TRANSITIONS = {0: frozenset({1}), 1: frozenset()}
+
+
+def transition(c, table, record_id, current, target, *, extra_where='', params=()):
+    """Compare-and-swap a lifecycle state. Caller owns an IMMEDIATE transaction."""
+    spec = {'holds': ('state', HOLD_TRANSITIONS),
+            'bookings': ('status', BOOKING_TRANSITIONS),
+            'transfers': ('state', TRANSFER_TRANSITIONS),
+            'checkin': ('checked_in', CHECKIN_TRANSITIONS)}
+    if table not in spec:
+        raise ValueError('Unsupported lifecycle table')
+    column, allowed = spec[table]
+    if target not in allowed.get(current, frozenset()):
+        raise SecurityError('Invalid or repeated state transition.', 409)
+    real_table = 'bookings' if table == 'checkin' else table
+    sql = f'UPDATE {real_table} SET {column}=? WHERE id=? AND {column}=?' + extra_where
+    if c.execute(sql, (target, record_id, current, *params)).rowcount != 1:
+        raise SecurityError('State changed during the operation.', 409)
+
+
 PENDING = """
     EXISTS (SELECT 1 FROM transfers t WHERE t.booking_id=b.id
             AND t.state='pending' AND t.expires>?)
@@ -28,6 +54,18 @@ def migrate(c):
     if 'unit_price' not in {row['name'] for row in c.execute('PRAGMA table_info(bookings)')}:
         c.execute('ALTER TABLE bookings ADD COLUMN unit_price INTEGER CHECK(unit_price >= 0)')
         c.execute('UPDATE bookings SET unit_price=(SELECT price FROM events WHERE id=bookings.event_id)')
+    # v0 databases may predate explicit lifecycle columns. Add them in place.
+    booking_columns = {row['name'] for row in c.execute('PRAGMA table_info(bookings)')}
+    if 'status' not in booking_columns:
+        c.execute("ALTER TABLE bookings ADD COLUMN status TEXT NOT NULL DEFAULT 'confirmed'")
+    if 'checked_in' not in booking_columns:
+        c.execute('ALTER TABLE bookings ADD COLUMN checked_in INTEGER NOT NULL DEFAULT 0')
+    # Preserve historical rows; normalize only missing lifecycle values.
+    c.execute("UPDATE bookings SET status='confirmed' WHERE status IS NULL OR status=''")
+    c.execute('UPDATE bookings SET checked_in=0 WHERE checked_in IS NULL')
+    bad = c.execute("SELECT id FROM bookings WHERE status NOT IN ('confirmed','cancelled') OR checked_in NOT IN (0,1) LIMIT 1").fetchone()
+    if bad:
+        raise ValueError(f'Unsupported legacy booking state on booking {bad[0]}; migration aborted without deleting records')
     c.execute("""
         CREATE TABLE IF NOT EXISTS holds(
             id TEXT PRIMARY KEY NOT NULL,
@@ -69,6 +107,46 @@ def migrate(c):
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_pending_transfer ON transfers(booking_id) WHERE state='pending'")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_accepted_transfer ON transfers(booking_id) WHERE state='accepted'")
     c.execute("CREATE INDEX IF NOT EXISTS bookings_event_status ON bookings(event_id,status)")
+    c.execute("CREATE INDEX IF NOT EXISTS booking_state_checkin ON bookings(status,checked_in)")
+
+    # Triggers protect state invariants even when a future route forgets a check.
+    # They do not rewrite or delete legacy records.
+    triggers = """
+        CREATE TRIGGER IF NOT EXISTS guard_hold_state
+        BEFORE UPDATE OF state ON holds
+        WHEN NEW.state != OLD.state AND NOT (
+            OLD.state='active' AND NEW.state IN ('confirmed','cancelled','expired'))
+        BEGIN SELECT RAISE(ABORT,'Invalid hold state transition'); END;
+
+        CREATE TRIGGER IF NOT EXISTS guard_booking_state
+        BEFORE UPDATE OF status ON bookings
+        WHEN NEW.status != OLD.status AND NOT (
+            OLD.status='confirmed' AND NEW.status='cancelled')
+        BEGIN SELECT RAISE(ABORT,'Invalid booking state transition'); END;
+
+        CREATE TRIGGER IF NOT EXISTS guard_transfer_state
+        BEFORE UPDATE OF state ON transfers
+        WHEN NEW.state != OLD.state AND NOT (
+            OLD.state='pending' AND NEW.state IN ('accepted','cancelled','expired'))
+        BEGIN SELECT RAISE(ABORT,'Invalid transfer state transition'); END;
+
+        CREATE TRIGGER IF NOT EXISTS guard_checkin_state
+        BEFORE UPDATE OF checked_in ON bookings
+        WHEN NEW.checked_in != OLD.checked_in AND NOT (
+            OLD.checked_in=0 AND NEW.checked_in=1 AND OLD.status='confirmed')
+        BEGIN SELECT RAISE(ABORT,'Invalid check-in state transition'); END;
+
+        CREATE TRIGGER IF NOT EXISTS guard_event_state
+        BEFORE UPDATE OF status ON events
+        WHEN NEW.status != OLD.status AND NOT (
+            OLD.status='draft' AND NEW.status IN ('published','cancelled')
+            OR OLD.status='published' AND NEW.status='cancelled')
+        BEGIN SELECT RAISE(ABORT,'Invalid event state transition'); END;
+    """
+    for statement in triggers.split("END;"):
+        if statement.strip():
+            c.execute(statement.strip() + "END;")
+
     c.execute("CREATE INDEX IF NOT EXISTS transfer_sender ON transfers(sender_id,id)")
     c.execute("CREATE INDEX IF NOT EXISTS transfer_recipient ON transfers(recipient_id,id)")
     c.commit()
@@ -161,7 +239,6 @@ def reserve(c, uid, data, now):
             raise SecurityError('Release the current hold before changing quantity.', 409)
         return details
     c.execute("UPDATE holds SET state='expired' WHERE state='active' AND expires<=?", (now,))
-    c.execute("DELETE FROM holds WHERE state IN ('expired','cancelled') AND expires<?", (now - 86400,))
     if c.execute("SELECT 1 FROM holds WHERE user_id=? AND state='active'", (uid,)).fetchone():
         raise SecurityError('You already have a hold for another event.', 409)
     if details['available'] < quantity:
@@ -212,13 +289,13 @@ def change_hold(c, uid, hold_id, action, now, idempotency_key=None):
     if action == 'cancel' and row['state'] in ('cancelled', 'expired'):
         return {'ok': True}, 200
     if action == 'cancel' and row['state'] == 'active' and row['expires'] <= now:
-        c.execute("UPDATE holds SET state='expired' WHERE id=?", (hold_id,))
+        transition(c, 'holds', hold_id, 'active', 'expired')
         return {'ok': True}, 200
     if (row['state'] != 'active' or row['expires'] <= now
             or row['event_status'] != 'published' or now >= event_start(row['event_date'])):
         raise SecurityError('This hold is no longer available.', 409)
     if action == 'cancel':
-        c.execute("UPDATE holds SET state='cancelled' WHERE id=?", (hold_id,))
+        transition(c, 'holds', hold_id, 'active', 'cancelled')
         return {'ok': True}, 200
     booking_id = c.execute("""
         INSERT INTO bookings(user_id,event_id,quantity,token,created,unit_price)

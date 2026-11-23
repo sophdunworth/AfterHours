@@ -305,5 +305,98 @@ class BookingHoldTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 2)
 
 
+    def test_hold_terminal_states_cannot_be_reopened(self):
+        hold = self.reserve(1, 1)['hold']
+        self.change(1, hold['id'], 'cancel')
+        with self.assertRaises(sqlite3.IntegrityError):
+            with app.connect() as c:
+                c.execute("UPDATE holds SET state='active' WHERE id=?", (hold['id'],))
+        with self.assertRaises(SecurityError):
+            self.change(1, hold['id'], 'confirm')
+
+    def test_booking_cancellation_preserves_history_and_capacity(self):
+        hold = self.reserve(1, 2)['hold']
+        booking_id = self.change(1, hold['id'], 'confirm')[0]['id']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            booking.transition(c, 'bookings', booking_id, 'confirmed', 'cancelled',
+                               extra_where=' AND user_id=? AND checked_in=0', params=(1,))
+        self.assertEqual(self.available(2), 6)
+        with app.connect() as c:
+            row = c.execute('SELECT status,quantity FROM bookings WHERE id=?', (booking_id,)).fetchone()
+            self.assertEqual((row['status'], row['quantity']), ('cancelled', 2))
+        with self.assertRaises(SecurityError):
+            with app.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                booking.transition(c, 'bookings', booking_id, 'confirmed', 'cancelled')
+        with self.assertRaises(sqlite3.IntegrityError):
+            with app.connect() as c:
+                c.execute("UPDATE bookings SET status='confirmed' WHERE id=?", (booking_id,))
+
+    def test_checkin_irreversible_at_database_level(self):
+        hold = self.reserve(1, 1)['hold']
+        booking_id = self.change(1, hold['id'], 'confirm')[0]['id']
+        with app.connect() as c:
+            c.execute('UPDATE bookings SET checked_in=1 WHERE id=?', (booking_id,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            with app.connect() as c:
+                c.execute('UPDATE bookings SET checked_in=0 WHERE id=?', (booking_id,))
+        with self.assertRaises(SecurityError):
+            with app.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                booking.transition(c, 'bookings', booking_id, 'confirmed', 'cancelled',
+                                   extra_where=' AND checked_in=0')
+
+    def test_event_cancellation_releases_active_holds(self):
+        hold = self.reserve(1, 3)['hold']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            c.execute("UPDATE holds SET state='cancelled' WHERE event_id=1 AND state='active'")
+            c.execute("UPDATE events SET status='cancelled' WHERE id=1")
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT state FROM holds WHERE id=?', (hold['id'],)).fetchone()[0], 'cancelled')
+        with self.assertRaises(SecurityError):
+            self.change(1, hold['id'], 'confirm')
+        with self.assertRaises(sqlite3.IntegrityError):
+            with app.connect() as c:
+                c.execute("UPDATE events SET status='published' WHERE id=1")
+
+    def test_transfer_accepted_is_irreversible(self):
+        hold = self.reserve(1, 1)['hold']
+        booking_id = self.change(1, hold['id'], 'confirm')[0]['id']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            result = booking.start_transfer(c, 1, booking_id, {'email':'b@test.invalid'}, self.now)
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            booking.change_transfer(c, 2, result['id'], 'accept', {'code':result['code']}, self.now)
+        with self.assertRaises(sqlite3.IntegrityError):
+            with app.connect() as c:
+                c.execute("UPDATE transfers SET state='pending' WHERE id=?", (result['id'],))
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT user_id FROM bookings WHERE id=?', (booking_id,)).fetchone()[0], 2)
+
+    def test_v0_missing_lifecycle_columns_migrates_without_deletion(self):
+        # Separate file models the older schema before lifecycle columns existed.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'legacy.sqlite3'
+            with sqlite3.connect(path) as legacy:
+                legacy.executescript("""
+                    CREATE TABLE users(id INTEGER PRIMARY KEY);
+                    CREATE TABLE events(id INTEGER PRIMARY KEY, price INTEGER NOT NULL);
+                    CREATE TABLE bookings(id INTEGER PRIMARY KEY, user_id INTEGER,
+                        event_id INTEGER, quantity INTEGER, token TEXT, created TEXT);
+                    INSERT INTO users VALUES(1);
+                    INSERT INTO events VALUES(1,1200);
+                    INSERT INTO bookings VALUES(99,1,1,2,'legacy-token','2025-01-01');
+                """)
+            with sqlite3.connect(path) as c:
+                c.row_factory = sqlite3.Row
+                c.execute('PRAGMA foreign_keys=ON')
+                booking.migrate(c)
+                row = c.execute('SELECT id,quantity,status,checked_in,unit_price FROM bookings WHERE id=99').fetchone()
+                self.assertEqual(tuple(row), (99, 2, 'confirmed', 0, 1200))
+
+
 if __name__ == '__main__':
     unittest.main()

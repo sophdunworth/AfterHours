@@ -451,11 +451,9 @@ class App(BaseHTTPRequestHandler):
                     if action == 'cancel' and method == 'POST':
                         booking.fields(data)
                         c.execute('BEGIN IMMEDIATE')
-                        if not c.execute("""
-                            UPDATE bookings SET status='cancelled'
-                            WHERE id=? AND user_id=? AND checked_in=0 AND status='confirmed'
-                        """, (booking_id, actor)).rowcount:
-                            raise SecurityError('This booking cannot be cancelled.', 409)
+                        booking.transition(c, 'bookings', booking_id, 'confirmed', 'cancelled',
+                                           extra_where=' AND user_id=? AND checked_in=0',
+                                           params=(actor,))
                         c.execute("""
                             UPDATE transfers SET state='cancelled' WHERE booking_id=? AND state='pending' AND expires>?
                         """, (booking_id, int(time.time())))
@@ -540,7 +538,7 @@ class App(BaseHTTPRequestHandler):
                                     UPDATE transfers SET state='cancelled' WHERE state='pending' AND expires>?
                                     AND booking_id IN (SELECT id FROM bookings WHERE event_id=?)
                                 """, (now, eid))
-                                c.execute("UPDATE bookings SET status='cancelled' WHERE event_id=? AND checked_in=0",
+                                c.execute("UPDATE bookings SET status='cancelled' WHERE event_id=? AND checked_in=0 AND status='confirmed'",
                                           (eid,))
                             c.execute("""
                                 UPDATE events SET title=?,category=?,date=?,venue=?,price=?,capacity=?,
