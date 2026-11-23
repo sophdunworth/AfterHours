@@ -165,8 +165,8 @@ def reserve(c, uid, data, now):
 
 def change_hold(c, uid, hold_id, action, now):
     row = c.execute("""
-        SELECT h.*, e.status AS event_status FROM holds h JOIN events e ON e.id=h.event_id
-        WHERE h.id=? AND h.user_id=?
+        SELECT h.*, e.status AS event_status, e.date AS event_date
+        FROM holds h JOIN events e ON e.id=h.event_id
     """, (hold_id, uid)).fetchone()
     if not row:
         raise PermissionError('Hold unavailable.')
@@ -177,7 +177,9 @@ def change_hold(c, uid, hold_id, action, now):
     if action == 'cancel' and row['state'] == 'active' and row['expires'] <= now:
         c.execute("UPDATE holds SET state='expired' WHERE id=?", (hold_id,))
         return {'ok': True}, 200
-    if row['state'] != 'active' or row['expires'] <= now or row['event_status'] != 'published':
+    if (row['state'] != 'active' or row['expires'] <= now
+        or row['event_status'] != 'published'
+        or now >= event_start(row['event_date'])):
         raise SecurityError('This hold is no longer available.', 409)
     if action == 'cancel':
         c.execute("UPDATE holds SET state='cancelled' WHERE id=?", (hold_id,))
