@@ -10,7 +10,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
-
+from contextlib import closing
 import app
 import booking
 from security import SecurityError
@@ -380,8 +380,11 @@ class BookingHoldTests(unittest.TestCase):
         # Separate file models the older schema before lifecycle columns existed.
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'legacy.sqlite3'
-            with sqlite3.connect(path) as legacy:
-                legacy.executescript("""
+
+            # Create the old v0 database.
+            with closing(sqlite3.connect(path)) as legacy:
+                with legacy:
+                    legacy.executescript("""
                     CREATE TABLE users(id INTEGER PRIMARY KEY);
                     CREATE TABLE events(id INTEGER PRIMARY KEY, price INTEGER NOT NULL);
                     CREATE TABLE bookings(id INTEGER PRIMARY KEY, user_id INTEGER,
@@ -389,13 +392,26 @@ class BookingHoldTests(unittest.TestCase):
                     INSERT INTO users VALUES(1);
                     INSERT INTO events VALUES(1,1200);
                     INSERT INTO bookings VALUES(99,1,1,2,'legacy-token','2025-01-01');
-                """)
-            with sqlite3.connect(path) as c:
-                c.row_factory = sqlite3.Row
-                c.execute('PRAGMA foreign_keys=ON')
-                booking.migrate(c)
-                row = c.execute('SELECT id,quantity,status,checked_in,unit_price FROM bookings WHERE id=99').fetchone()
-                self.assertEqual(tuple(row), (99, 2, 'confirmed', 0, 1200))
+                    """)
+
+                    # Run the migration and verify the existing booking is preserved.
+                    with closing(sqlite3.connect(path)) as c:
+                        c.row_factory = sqlite3.Row
+                        c.execute('PRAGMA foreign_keys=ON')
+
+                    with c:
+                        booking.migrate(c)
+
+                    row = c.execute("""
+                    SELECT id, quantity, status, checked_in, unit_price
+                    FROM bookings
+                    WHERE id=99
+                    """).fetchone()
+
+                self.assertEqual(
+                    tuple(row),
+                    (99, 2, 'confirmed', 0, 1200)
+                )
 
 
 if __name__ == '__main__':
