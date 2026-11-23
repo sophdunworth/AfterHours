@@ -9,3 +9,6 @@ data/*.sqlite3-*
 *.pem
 *.key
 *.p12
+
+certs/
+*.pem

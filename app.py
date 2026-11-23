@@ -84,6 +84,8 @@ class App(BaseHTTPRequestHandler):
 
     def security_headers(self):
         self.send_header('X-Content-Type-Options', 'nosniff')
+        if getattr(self.server, 'tls_context', None) is not None:
+            self.send_header('Strict-Transport-Security', 'max-age=300')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
@@ -717,7 +719,10 @@ class HTTPSRedirect(BaseHTTPRequestHandler):
 
     def do_GET(self):
         # The request cannot override the configured host.
-        path = quote('/' + self.path.partition('?')[0].lstrip('/'), safe='/%:@-._~')
+        parsed = urlparse(self.path)
+        path = quote('/' + parsed.path.lstrip('/'), safe='/%:@-._~')
+        if parsed.query:
+            path += '?' + parsed.query
         self.send_response(308)
         self.send_header('Location', self.server.https_origin + path)
         self.send_header('Cache-Control', 'no-store')
