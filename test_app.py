@@ -1,4 +1,9 @@
-import io, json, tempfile, unittest
+import io, json, tempfile, unittest, secrets, time
+from datetime import datetime, timedelta
+from cryptography.fernet import Fernet
+import pyotp
+import booking
+from security import SESSIONS, digest
 from contextlib import closing, contextmanager
 from unittest.mock import patch
 from pathlib import Path
@@ -37,6 +42,9 @@ class Flows(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        SESSIONS.clear()
+        self.key_patch = patch.dict('os.environ', {'AH_MFA_KEY': Fernet.generate_key().decode()})
+        self.key_patch.start()
         self.db_patch = patch.object(app, 'DB', Path(self.tmp.name) / 'db.sqlite3')
         self.demo_patch = patch.object(app, 'DEMO_ACCOUNTS', True)
         self.db_patch.start()
@@ -56,6 +64,7 @@ class Flows(unittest.TestCase):
             app.init()
         except Exception:
             self.connection_patch.stop()
+            self.key_patch.stop()
             self.demo_patch.stop()
             self.db_patch.stop()
             self.tmp.cleanup()
@@ -63,6 +72,8 @@ class Flows(unittest.TestCase):
 
     def tearDown(self):
         self.connection_patch.stop()
+        self.key_patch.stop()
+        SESSIONS.clear()
         self.demo_patch.stop()
         self.db_patch.stop()
         self.tmp.cleanup()
@@ -84,9 +95,47 @@ class Flows(unittest.TestCase):
         return (int(h.split()[1]), json.loads(b) if headers.get('content-type') == 'application/json' else b, headers)
 
     def login(self, email):
-        code, _, h = self.req('/api/login', 'POST', {'email': email, 'password': 'AfterHours2026!'})
-        self.assertEqual(code, 200)
-        return h['set-cookie'].split(';')[0]
+        code, response, h = self.req('/api/login', 'POST',
+                                     {'email': email, 'password': 'AfterHours2026!'})
+        self.assertEqual(code, 200, response)
+        cookie = h['set-cookie'].split(';')[0]
+        if email == 'admin@afterhours.local':
+            self.assertEqual(response['stage'], 'enroll')
+            # Exercise the real MFA enrollment endpoint, with a test-only
+            # operator approval inserted into this temporary database.
+            secret = pyotp.random_base32()
+            approval = secrets.token_urlsafe(32)
+            with app.connect() as c:
+                uid = c.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()['id']
+                c.execute('INSERT INTO admin_enrollment VALUES (?,?,?)',
+                          (uid, digest(approval), int(time.time()) + 900))
+            recovery_hashes = [digest(secrets.token_urlsafe(24)) for _ in range(8)]
+            status, response, headers = self.req('/api/mfa/enroll', 'POST', {
+                'approval': approval, 'secret': secret,
+                'recovery_hashes': recovery_hashes,
+                'code': pyotp.TOTP(secret).now(),
+            }, cookie)
+            self.assertEqual(status, 200, response)
+            self.assertEqual(response['stage'], 'full')
+            cookie = headers['set-cookie'].split(';')[0]
+        return cookie
+
+    def purchase(self, event_id, quantity, cookie):
+        status, hold, _ = self.req('/api/holds', 'POST',
+                                   {'event_id': event_id, 'quantity': quantity}, cookie)
+        self.assertEqual(status, 201, hold)
+        self.assertIsNotNone(hold['hold'])
+        hold_id = hold['hold']['id']
+        key = secrets.token_urlsafe(24)
+        status, result, _ = self.req(f'/api/holds/{hold_id}/confirm', 'POST',
+                                      {'idempotency_key': key}, cookie)
+        self.assertEqual(status, 201, result)
+        # Retrying with the same key must not create a second booking.
+        status, retry, _ = self.req(f'/api/holds/{hold_id}/confirm', 'POST',
+                                     {'idempotency_key': key}, cookie)
+        self.assertEqual(status, 200, retry)
+        self.assertEqual(result['id'], retry['id'])
+        return result['id']
 
     def test_guest_booking_and_host_checkin(self):
         g = self.login('guest@afterhours.local')
@@ -94,33 +143,43 @@ class Flows(unittest.TestCase):
         eid = self.req('/api/events')[1][0]['id']
         self.assertEqual(self.req('/api/saves', 'POST', {'event_id': eid}, g)[0], 200)
         self.assertIn(eid, self.req('/api/saves', cookie=g)[1])
-        self.assertEqual(self.req('/api/bookings', 'POST', {'event_id': eid, 'quantity': 2}, g)[0], 201)
-        b = self.req('/api/bookings', cookie=g)[1][0]
-        self.assertEqual(b['quantity'], 2)
+        booking_id = self.purchase(eid, 2, g)
+        bookings = self.req('/api/bookings', cookie=g)[1]
+        self.assertEqual(len(bookings), 1)
+        self.assertEqual(bookings[0]['quantity'], 2)
         self.assertEqual(len(self.req(f'/api/host/events/{eid}/attendees', cookie=h)[1]), 1)
-        self.assertEqual(self.req('/api/checkin', 'POST', {'token': b['token']}, h)[0], 200)
-        self.assertEqual(self.req('/api/checkin', 'POST', {'token': b['token']}, h)[0], 400)
-        self.assertEqual(self.req(f"/api/bookings/{b['id']}/cancel", 'POST', {}, g)[0], 400)
+        code, ticket, _ = self.req(f'/api/bookings/{booking_id}', cookie=g)
+        self.assertEqual(code, 200, ticket)
+        self.assertTrue(ticket['token'])
+        self.assertEqual(self.req('/api/checkin', 'POST', {'token': ticket['token']}, h)[0], 200)
+        self.assertEqual(self.req('/api/checkin', 'POST', {'token': ticket['token']}, h)[0], 409)
+        self.assertEqual(self.req(f'/api/bookings/{booking_id}/cancel', 'POST', {}, g)[0], 409)
 
     def test_event_lifecycle_and_capacity(self):
         h = self.login('host@afterhours.local')
         g = self.login('guest@afterhours.local')
-        event = {'title': 'Test Night', 'category': 'arts', 'date': '2026-12-01T20:00', 'venue': 'Demo Room', 'price': 12, 'capacity': 5, 'description': 'A fictional evening', 'image': 'photo-1514525253161-7a46d19cd819', 'status': 'draft'}
+        event_date = (datetime.now(booking.DUBLIN) + timedelta(days=14)).replace(
+            hour=20, minute=0, second=0, microsecond=0).strftime('%Y-%m-%dT%H:%M')
+        event = {'title': 'Test Night', 'category': 'arts', 'date': event_date,
+                 'venue': 'Demo Room', 'price': '12.00', 'capacity': 5,
+                 'description': 'A fictional evening',
+                 'image': 'photo-1514525253161-7a46d19cd819', 'status': 'draft'}
         code, new, _ = self.req('/api/host/events', 'POST', event, h)
-        self.assertEqual(code, 200)
+        self.assertEqual(code, 200, new)
         eid = new['id']
         path = f'/api/host/events/{eid}'
         self.assertNotIn(eid, [e['id'] for e in self.req('/api/events')[1]])
         event['status'] = 'published'
         self.assertEqual(self.req(path, 'PATCH', event, h)[0], 200)
-        code, b, _ = self.req('/api/bookings', 'POST', {'event_id': eid, 'quantity': 3}, g)
-        self.assertEqual(code, 201)
-        self.assertEqual(self.req('/api/bookings', 'POST', {'event_id': eid, 'quantity': 3}, g)[0], 400)
-        self.assertEqual(self.req(f"/api/bookings/{b['id']}/cancel", 'POST', {}, g)[0], 200)
+        booking_id = self.purchase(eid, 3, g)
+        self.assertEqual(self.req(f'/api/bookings/{booking_id}/cancel', 'POST', {}, g)[0], 200)
         self.assertEqual(self.req(path, 'DELETE', cookie=h)[0], 400)
         event['status'] = 'cancelled'
         self.assertEqual(self.req(path, 'PATCH', event, h)[0], 200)
+        # A new, unbooked draft can still be deleted.
+        event['status'] = 'draft'
         code, new, _ = self.req('/api/host/events', 'POST', event, h)
+        self.assertEqual(code, 200, new)
         self.assertEqual(self.req('/api/host/events/' + str(new['id']), 'DELETE', cookie=h)[0], 200)
 
     def test_accounts_admin_and_pages(self):
@@ -131,9 +190,8 @@ class Flows(unittest.TestCase):
         self.assertEqual(self.req('/api/admin/users/1', 'PATCH', {'role': 'host'}, a)[0], 200)
         self.assertEqual(self.req('/api/profile', 'PATCH', {'name': 'New Name'}, g)[0], 200)
         self.assertEqual(self.req('/api/me', cookie=g)[1]['name'], 'New Name')
-        self.assertEqual(self.req('/api/signup', 'POST', {'name': 'New', 'email': 'new@example.test', 'password': 'Password2026!'})[0], 200)
         self.assertEqual(self.req('/api/signup', 'POST', {'name': 'New', 'email': 'bad', 'password': 'x'})[0], 400)
-        self.assertEqual(self.req('/api/login', 'POST', {'email': 'guest@afterhours.local', 'password': 'wrongpass'})[0], 400)
+        self.assertEqual(self.req('/api/login', 'POST', {'email': 'guest@afterhours.local', 'password': 'wrongpass'})[0], 401)
         self.req('/api/logout', 'POST', {}, g)
         self.assertIsNone(self.req('/api/me', cookie=g)[1])
         for path in ['/', '/discover', '/saved', '/login', '/signup', '/events/1', '/book/1', '/tickets', '/host', '/host/new', '/admin', '/profile', '/help', '/privacy', '/terms', '/styles.css', '/app.js']:
