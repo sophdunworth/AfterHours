@@ -188,6 +188,10 @@ class Flows(unittest.TestCase):
         self.assertEqual(self.req('/api/admin/users', cookie=a)[0], 200)
         self.assertEqual(self.req('/api/admin/users', cookie=g)[0], 403)
         self.assertEqual(self.req('/api/admin/users/1', 'PATCH', {'role': 'host'}, a)[0], 200)
+        # Changing a user's role invalidates all their existing sessions.
+        self.assertEqual(self.req('/api/profile', 'PATCH', {'name': 'New Name'}, g)[0], 403)
+        g = self.login('guest@afterhours.local')  # Email unchanged; role is now host.
+        self.assertEqual(self.req('/api/me', cookie=g)[1]['role'], 'host')
         self.assertEqual(self.req('/api/profile', 'PATCH', {'name': 'New Name'}, g)[0], 200)
         self.assertEqual(self.req('/api/me', cookie=g)[1]['name'], 'New Name')
         self.assertEqual(self.req('/api/signup', 'POST', {'name': 'New', 'email': 'bad', 'password': 'x'})[0], 400)
