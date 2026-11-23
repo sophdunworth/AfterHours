@@ -91,7 +91,11 @@ class App(BaseHTTPRequestHandler):
                          "default-src 'none'; script-src 'self'; connect-src 'self'; "
                          "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
                          "font-src https://fonts.gstatic.com; img-src 'self' https://images.unsplash.com; "
-                         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+                         "base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests" if COOKIE_SECURE else
+                         "default-src 'none'; script-src 'self'; connect-src 'self'; "
+                         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                         "font-src https://fonts.gstatic.com; img-src 'self' https://images.unsplash.com; "
+                         "base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'")
 
     def reply(self, value, status=200, headers=None):
         raw = json.dumps(value).encode()

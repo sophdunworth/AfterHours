@@ -18,7 +18,15 @@ const money = n => new Intl.NumberFormat("en-IE", {
     month: "short",
     hour: "2-digit",
     minute: "2-digit"
-}), img = e => `https://images.unsplash.com/${encodeURIComponent(e.image)}?auto=format&fit=crop&w=850&q=85`;
+});
+// Images are selected by server-validated Unsplash photo IDs, never arbitrary URLs.
+const SAFE_IMAGE_ID = /^photo-[A-Za-z0-9-]{1,80}$/;
+const FALLBACK_IMAGE_ID = "photo-1514525253161-7a46d19cd819";
+const img = e => {
+    const id = typeof e?.image === "string" && SAFE_IMAGE_ID.test(e.image)
+        ? e.image : FALLBACK_IMAGE_ID;
+    return `https://images.unsplash.com/${id}?auto=format&fit=crop&w=850&q=85`;
+};
 async function api(path, method = "GET", data) {
     const headers = {"Content-Type": "application/json"};
     if (method !== "GET")
@@ -123,6 +131,12 @@ function shell() {
     document.querySelector("#footer").innerHTML = `<div class="footgrid"><div><a class="logo" href="/" data-link style="font-size:26px;color:var(--ivory)">after hours<span>✳</span></a><p>Good company. Questionable bedtimes.</p></div><div><b>Explore</b><a href="/discover" data-link>Discover events</a><a href="/saved" data-link>The Maybe List</a><a href="/tickets" data-link>My Tickets</a></div><div><b>For hosts</b><a href="/host" data-link>Host an event</a><a href="/host" data-link>Manage events</a><a href="/about" data-link>Our kind of night</a></div><div><b>The essentials</b><a href="/privacy" data-link>Privacy information</a><a href="/terms" data-link>Terms of use</a><a href="/help" data-link>Help & contact</a></div></div><div class="footerbottom"><p>© 2026 After Hours · Student project · Fictional events · No real payments</p><a href="#top">Back to top ↑</a></div>`;
 }
 function go(path) {
+    // Only local application paths may be used for client-side navigation.
+    if (typeof path !== "string" || !path.startsWith("/") ||
+        path.startsWith("//") || path.includes("\\") ||
+        /[\u0000-\u001f\u007f]/.test(path)) {
+        path = "/discover";
+    }
     history.pushState({}, "", path);
     window.scrollTo(0, 0);
     render();
@@ -594,7 +608,12 @@ async function render() {
             page("You\u2019re on the list.", "Check in guests for the events you manage.", `<form id="checkForm" class="panel narrow"><label>Ticket reference<input name="token" required placeholder="Paste the reference from the guest’s ticket" autocomplete="off"></label><button class="cta" type="submit">Check in guests ↗</button><div id="checkResult"></div></form>`);
             bindForm("checkForm", async (d) => {
                 const r = await api("/checkin", "POST", d);
-                document.querySelector("#checkResult").innerHTML = `<p class="success">${esc(r.message)}</p>`;
+                const resultBox = document.querySelector("#checkResult");
+                resultBox.replaceChildren();
+                const resultMessage = document.createElement("p");
+                resultMessage.className = "success";
+                resultMessage.textContent = String(r.message ?? "");
+                resultBox.append(resultMessage);
                 document.querySelector("[name=token]").value = "";
             });
             return;
