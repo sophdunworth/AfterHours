@@ -377,8 +377,8 @@ class BookingHoldTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT user_id FROM bookings WHERE id=?', (booking_id,)).fetchone()[0], 2)
 
     def test_v0_missing_lifecycle_columns_migrates_without_deletion(self):
-        # Create an independent legacy database and close all connections before
-        # TemporaryDirectory removes it (required on Windows).
+        # sqlite3 connection context managers commit but DO NOT close the handle.
+        # Explicit close is essential for Windows TemporaryDirectory cleanup.
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'legacy.sqlite3'
             legacy = sqlite3.connect(str(path))
@@ -395,21 +395,16 @@ class BookingHoldTests(unittest.TestCase):
                 legacy.commit()
             finally:
                 legacy.close()
-
-            migrated = sqlite3.connect(str(path))
+            c = sqlite3.connect(str(path))
             try:
-                migrated.row_factory = sqlite3.Row
-                migrated.execute('PRAGMA foreign_keys=ON')
-                booking.migrate(migrated)
-                migrated.commit()
-                row = migrated.execute(
-                    'SELECT id,quantity,status,checked_in,unit_price '
-                    'FROM bookings WHERE id=99'
-                ).fetchone()
+                c.row_factory = sqlite3.Row
+                c.execute('PRAGMA foreign_keys=ON')
+                booking.migrate(c)
+                row = c.execute('SELECT id,quantity,status,checked_in,unit_price FROM bookings WHERE id=?', (99,)).fetchone()
                 self.assertIsNotNone(row)
                 self.assertEqual(tuple(row), (99, 2, 'confirmed', 0, 1200))
             finally:
-                migrated.close()
+                c.close()
 
 
 if __name__ == '__main__':

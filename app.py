@@ -510,8 +510,15 @@ class App(BaseHTTPRequestHandler):
                     return self.reply({'ok': True})
                 if p == '/api/host/events' and method == 'GET':
                     require(('host', 'admin'))
-                    query = "SELECT e.*, (SELECT COALESCE(SUM(quantity),0) FROM bookings WHERE event_id=e.id AND status='confirmed') booked FROM events e"
-                    return self.reply([dict(r) for r in c.execute(query + (' ORDER BY date' if user['role'] == 'admin' else ' WHERE host_id=? ORDER BY date'), () if user['role'] == 'admin' else (user['id'],))])
+                    if user['role'] == 'admin':
+                        rows = c.execute("""SELECT e.*, (SELECT COALESCE(SUM(quantity),0)
+                            FROM bookings WHERE event_id=e.id AND status='confirmed') booked
+                            FROM events e ORDER BY e.date""")
+                    else:
+                        rows = c.execute("""SELECT e.*, (SELECT COALESCE(SUM(quantity),0)
+                            FROM bookings WHERE event_id=e.id AND status='confirmed') booked
+                            FROM events e WHERE e.host_id=? ORDER BY e.date""", (user['id'],))
+                    return self.reply([dict(r) for r in rows])
                 m = re.fullmatch('/api/host/events(?:/(\\d+))?(?:/(attendees))?', p)
                 if m:
                     require(('host', 'admin'))

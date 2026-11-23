@@ -38,6 +38,14 @@ def transition(c, table, record_id, current, target, *, extra_where='', params=(
     if target not in allowed.get(current, frozenset()):
         raise SecurityError('Invalid or repeated state transition.', 409)
     real_table = 'bookings' if table == 'checkin' else table
+    # Identifiers come exclusively from the fixed mapping above. Never accept SQL fragments
+    # from request data; only the pre-approved ownership condition is supported.
+    if extra_where not in ('', ' AND checked_in=0', ' AND user_id=? AND checked_in=0'):
+        raise ValueError('Unsupported transition condition')
+    if extra_where and (table != 'bookings' or len(params) != (1 if 'user_id=?' in extra_where else 0)):
+        raise ValueError('Invalid ownership condition parameters')
+    if not extra_where and params:
+        raise ValueError('Unexpected transition parameters')
     sql = f'UPDATE {real_table} SET {column}=? WHERE id=? AND {column}=?' + extra_where
     if c.execute(sql, (target, record_id, current, *params)).rowcount != 1:
         raise SecurityError('State changed during the operation.', 409)
