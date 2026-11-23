@@ -1,27 +1,70 @@
 import io, json, tempfile, unittest
+from contextlib import closing, contextmanager
+from unittest.mock import patch
 from pathlib import Path
 import app
 
 class Socket:
-
+    """Minimal in-memory socket compatible with BaseHTTPRequestHandler."""
     def __init__(self, raw):
         self.raw = io.BytesIO(raw)
         self.output = b''
+        self.timeout = None
 
-    def makefile(self, *a, **k):
+    def settimeout(self, timeout):
+        self.timeout = timeout
+
+    def makefile(self, mode='rb', buffering=None):
+        if 'w' in mode:
+            return self
         return self.raw
 
     def sendall(self, data):
-        self.output += data
+        self.output += bytes(data)
+
+    def write(self, data):
+        self.sendall(data)
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
 
 class Flows(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        app.DB = Path(self.tmp.name) / 'db.sqlite3'
-        app.init()
+        self.db_patch = patch.object(app, 'DB', Path(self.tmp.name) / 'db.sqlite3')
+        self.demo_patch = patch.object(app, 'DEMO_ACCOUNTS', True)
+        self.db_patch.start()
+        self.demo_patch.start()
+
+        original_connect = app.connect
+
+        @contextmanager
+        def managed_connect():
+            with closing(original_connect()) as connection:
+                with connection:
+                    yield connection
+
+        self.connection_patch = patch.object(app, 'connect', managed_connect)
+        self.connection_patch.start()
+        try:
+            app.init()
+        except Exception:
+            self.connection_patch.stop()
+            self.demo_patch.stop()
+            self.db_patch.stop()
+            self.tmp.cleanup()
+            raise
 
     def tearDown(self):
+        self.connection_patch.stop()
+        self.demo_patch.stop()
+        self.db_patch.stop()
         self.tmp.cleanup()
 
     def req(self, path, method='GET', data=None, cookie=''):
