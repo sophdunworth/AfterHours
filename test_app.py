@@ -69,7 +69,15 @@ class Flows(unittest.TestCase):
 
     def req(self, path, method='GET', data=None, cookie=''):
         body = json.dumps(data or {}).encode()
-        s = Socket(f'{method} {path} HTTP/1.0\r\nHost: localhost\r\nCookie: {cookie}\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
+        csrf_header = ''
+        if method in ('POST', 'PATCH', 'DELETE'):
+            if cookie:
+                status, session_info, _ = self.req('/api/session', cookie=cookie)
+                csrf = session_info.get('csrf', '') if status == 200 and isinstance(session_info, dict) else ''
+            else:
+                csrf = 'anonymous'
+            csrf_header = f'X-CSRF-Token: {csrf}\r\n'
+        s = Socket(f'{method} {path} HTTP/1.0\r\nHost: localhost\r\nCookie: {cookie}\r\n{csrf_header}Content-Length: {len(body)}\r\n\r\n'.encode() + body)
         app.App(s, ('127.0.0.1', 1), None)
         h, b = s.output.split(b'\r\n\r\n', 1)
         headers = {l.split(b': ', 1)[0].decode().lower(): l.split(b': ', 1)[1].decode() for l in h.split(b'\r\n')[1:] if b': ' in l}
