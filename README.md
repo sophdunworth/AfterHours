@@ -139,3 +139,17 @@ The delivered local Git repository includes a baseline commit and `v0` tag on th
 ## Resetting demo data
 
 Stop the application first. Move `data/after-hours.sqlite3` to a backup location, then restart. With demo mode enabled, a fresh database with the three demo accounts and six sample events is created. Moving it back restores the old data. Keep personal details out of the demo database.
+
+## Booking countdown holds (updated)
+
+Checkout creates a server-side hold for **300 seconds (five minutes)**, or until event start if sooner. No hold extensions are permitted. The browser displays the server-returned expiry, disables confirmation when the displayed countdown reaches zero, and offers a **Check availability again** action. The server remains authoritative: it validates hold owner, state, expiry, event status and event start at confirmation. Confirmed bookings and unexpired holds are counted in availability; expired holds stop consuming capacity immediately even before housekeeping runs. Hold confirmation and creation of a booking are one SQLite transaction; repeated confirmations return the same booking. One active hold per account, 1–6 tickets per hold, and API rate limits reduce hoarding. The hold is stored in SQLite across page refresh and server restart (session authentication may require logging in again). An abandoned hold expires without requiring a cleanup worker.
+
+Run isolated booking-hold tests with `python -m unittest -v test_booking_holds.py` after installing `requirements.txt`. The tests create temporary databases and do not change your project database.
+
+## Concurrent booking and capacity protection (Section 3)
+
+SQLite uses `BEGIN IMMEDIATE` for all capacity and ticket-state write operations: hold reservation, hold confirmation/cancellation, booking cancellation, transfer creation/acceptance/cancellation, check-in, and event updates. A five-second SQLite busy timeout allows short competing writes to complete. Database-lock failures return HTTP 503 with `Retry-After: 1`; integrity failures return HTTP 409. Transactions are committed only after all state changes succeed and rolled back on exceptions by the connection context manager.
+
+Active, unexpired holds and confirmed bookings both count toward capacity. Event capacity changes are rejected if they would go below occupancy; cancelling an event releases outstanding holds and unadmitted bookings, but cannot reduce capacity below already admitted guests. Conditional `UPDATE` statements prevent duplicate confirmations, transfers, and check-ins. Partial unique indexes enforce one active hold per user and one pending or accepted transfer per booking. Tests in `test_booking_holds.py` include concurrent operations.
+
+Run `python -m unittest -v test_booking_holds.py` from the project folder. Tests use isolated temporary databases and do not change the application database.

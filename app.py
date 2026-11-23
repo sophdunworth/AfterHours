@@ -20,9 +20,10 @@ DB = ROOT / 'data' / 'after-hours.sqlite3'
 LOCK = threading.RLock()
 
 def connect():
-    c = sqlite3.connect(DB)
+    c = sqlite3.connect(DB, timeout=5.0)
     c.row_factory = sqlite3.Row
     c.execute('PRAGMA foreign_keys=ON')
+    c.execute('PRAGMA busy_timeout=5000')
     return c
 
 def password_hash(p, salt=None):

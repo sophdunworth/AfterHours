@@ -165,10 +165,8 @@ def reserve(c, uid, data, now):
 
 def change_hold(c, uid, hold_id, action, now):
     row = c.execute("""
-        SELECT h.*, e.status AS event_status, e.date AS event_date
-        FROM holds h
-        JOIN events e ON e.id = h.event_id
-        WHERE h.id = ? AND h.user_id = ?
+        SELECT h.*, e.status AS event_status, e.date AS event_date FROM holds h JOIN events e ON e.id=h.event_id
+        WHERE h.id=? AND h.user_id=?
     """, (hold_id, uid)).fetchone()
     if not row:
         raise PermissionError('Hold unavailable.')
@@ -180,8 +178,7 @@ def change_hold(c, uid, hold_id, action, now):
         c.execute("UPDATE holds SET state='expired' WHERE id=?", (hold_id,))
         return {'ok': True}, 200
     if (row['state'] != 'active' or row['expires'] <= now
-        or row['event_status'] != 'published'
-        or now >= event_start(row['event_date'])):
+            or row['event_status'] != 'published' or now >= event_start(row['event_date'])):
         raise SecurityError('This hold is no longer available.', 409)
     if action == 'cancel':
         c.execute("UPDATE holds SET state='cancelled' WHERE id=?", (hold_id,))
@@ -191,7 +188,12 @@ def change_hold(c, uid, hold_id, action, now):
         VALUES (?,?,?,?,?,?)
     """, (uid, row['event_id'], row['quantity'], secrets.token_urlsafe(24),
           datetime.now(timezone.utc).isoformat(), row['unit_price'])).lastrowid
-    c.execute("UPDATE holds SET state='confirmed', booking_id=? WHERE id=?", (booking_id, hold_id))
+    updated = c.execute("""
+        UPDATE holds SET state='confirmed', booking_id=?
+        WHERE id=? AND user_id=? AND state='active' AND expires>?
+    """, (booking_id, hold_id, uid, now)).rowcount
+    if updated != 1:
+        raise SecurityError('This hold is no longer available.', 409)
     return {'id': booking_id}, 201
 
 
@@ -257,9 +259,20 @@ def change_transfer(c, uid, transfer_id, action, data, now):
     """, (transfer_id, uid, digest(code), now)).fetchone()
     if not row or now >= event_start(row['date']):
         raise SecurityError('This transfer is no longer available or the code is incorrect.', 409)
-    c.execute('UPDATE bookings SET user_id=?,token=? WHERE id=?',
-              (uid, secrets.token_urlsafe(24), row['booking_id']))
-    c.execute("UPDATE transfers SET state='accepted' WHERE id=?", (transfer_id,))
+    # The API begins an IMMEDIATE transaction before calling this function.
+    # Both conditional updates must commit or roll back together.
+    moved = c.execute("""
+        UPDATE bookings SET user_id=?, token=?
+        WHERE id=? AND user_id=? AND status='confirmed' AND checked_in=0
+    """, (uid, secrets.token_urlsafe(24), row['booking_id'], row['sender_id'])).rowcount
+    if moved != 1:
+        raise SecurityError('This booking is no longer transferable.', 409)
+    accepted = c.execute("""
+        UPDATE transfers SET state='accepted'
+        WHERE id=? AND recipient_id=? AND state='pending' AND expires>?
+    """, (transfer_id, uid, now)).rowcount
+    if accepted != 1:
+        raise SecurityError('This transfer is no longer available.', 409)
     return {'id': row['booking_id']}
 
 

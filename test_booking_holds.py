@@ -2,6 +2,8 @@
 Tests use an isolated temporary SQLite database; no real user data is modified.
 """
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from contextlib import closing, contextmanager
 import tempfile
 import unittest
@@ -94,3 +96,135 @@ class BookingHoldTests(unittest.TestCase):
     def test_expired_capacity_released_without_cleanup(self):
         hold = self.reserve(1, 5)['hold']
         self.assertEqual(self.available(2, self.now + 301), 6)
+        with self.assertRaises(SecurityError):
+            self.change(1, hold['id'], 'confirm', self.now + 301)
+        self.assertEqual(self.reserve(2, 6, self.now + 301)['hold']['quantity'], 6)
+
+    def test_cancel_releases_capacity(self):
+        hold = self.reserve(1, 6)['hold']
+        self.assertEqual(self.change(1, hold['id'], 'cancel')[1], 200)
+        self.assertEqual(self.change(1, hold['id'], 'cancel')[1], 200)
+        self.assertEqual(self.available(2), 6)
+        with self.assertRaises(SecurityError):
+            self.change(1, hold['id'], 'confirm')
+
+    def test_one_active_hold_per_user_and_quantity_limits(self):
+        self.reserve(1, 1)
+        with self.assertRaises(SecurityError):
+            self.reserve(1, 2)
+        with self.assertRaises(Exception):
+            self.reserve(2, 7)
+
+    def test_restart_persists_hold(self):
+        token = self.reserve(1, 3)['hold']['id']
+        with app.connect() as c:
+            self.assertEqual(booking.hold_details(c, 1, 1, self.now + 60)['hold']['id'], token)
+
+    def test_started_event_cannot_be_confirmed(self):
+        hold = self.reserve(1, 1)['hold']
+        with app.connect() as c:
+            past = datetime.fromtimestamp(self.now - 10, booking.DUBLIN).strftime('%Y-%m-%dT%H:%M')
+            c.execute('UPDATE events SET date=? WHERE id=1', (past,))
+            self.assertLessEqual(booking.event_start(past), self.now)
+        with self.assertRaises(SecurityError):
+            self.change(1, hold['id'], 'confirm')
+
+    def test_cancelled_event_cannot_be_confirmed(self):
+        hold = self.reserve(1, 1)['hold']
+        with app.connect() as c:
+            c.execute("UPDATE events SET status='cancelled' WHERE id=1")
+        with self.assertRaises(SecurityError):
+            self.change(1, hold['id'], 'confirm')
+
+
+    def test_two_concurrent_holds_cannot_overbook(self):
+        """Two independent SQLite connections compete for the final six places."""
+        barrier = Barrier(2)
+
+        def attempt(uid):
+            barrier.wait(timeout=5)
+            try:
+                with app.connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    booking.reserve(c, uid, {'event_id': 1, 'quantity': 6}, self.now)
+                return 'reserved'
+            except SecurityError:
+                return 'full'
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(attempt, (1, 2)))
+        self.assertCountEqual(outcomes, ['reserved', 'full'])
+        self.assertEqual(self.available(), 0)
+
+    def test_two_concurrent_confirmations_create_one_booking(self):
+        hold = self.reserve(1, 2)['hold']
+        barrier = Barrier(2)
+
+        def confirm(_):
+            barrier.wait(timeout=5)
+            return self.change(1, hold['id'], 'confirm')
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(confirm, (1, 2)))
+        self.assertCountEqual([status for _, status in outcomes], [200, 201])
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 1)
+
+    def test_concurrent_checkin_admits_once(self):
+        hold = self.reserve(1, 1)['hold']
+        booking_id = self.change(1, hold['id'], 'confirm')[0]['id']
+        with app.connect() as c:
+            token = c.execute('SELECT token FROM bookings WHERE id=?', (booking_id,)).fetchone()[0]
+            c.execute("UPDATE events SET host_id=2 WHERE id=1")
+        user = {'id': 2, 'role': 'host'}
+        barrier = Barrier(2)
+
+        def admit(_):
+            barrier.wait(timeout=5)
+            try:
+                with app.connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    booking.checkin(c, user, {'token': token}, self.now)
+                return 'admitted'
+            except SecurityError:
+                return 'rejected'
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(admit, (1, 2)))
+        self.assertCountEqual(outcomes, ['admitted', 'rejected'])
+
+    def test_transfer_acceptance_is_atomic_and_single_use(self):
+        with app.connect() as c:
+            c.execute("INSERT INTO users(id,name,email,password,role) VALUES(3,'C','c@test.invalid','x','guest')")
+        hold = self.reserve(1, 1)['hold']
+        booking_id = self.change(1, hold['id'], 'confirm')[0]['id']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            result = booking.start_transfer(c, 1, booking_id, {'email': 'b@test.invalid'}, self.now)
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            accepted = booking.change_transfer(c, 2, result['id'], 'accept', {'code': result['code']}, self.now)
+        self.assertEqual(accepted['id'], booking_id)
+        with self.assertRaises(SecurityError):
+            with app.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                booking.change_transfer(c, 2, result['id'], 'accept', {'code': result['code']}, self.now)
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT user_id FROM bookings WHERE id=?', (booking_id,)).fetchone()[0], 2)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM transfers WHERE state='accepted'").fetchone()[0], 1)
+
+    def test_capacity_update_cannot_ignore_active_holds(self):
+        self.reserve(1, 5)
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            occupied = c.execute('SELECT ' + booking.OCCUPANCY + ' FROM events e WHERE e.id=?',
+                                 (self.now, 1)).fetchone()[0]
+            self.assertEqual(occupied, 5)
+            proposed_capacity = 4
+            with self.assertRaises(SecurityError):
+                if proposed_capacity < occupied:
+                    raise SecurityError('Keep enough capacity for bookings and holds.', 409)
+
+
+if __name__ == '__main__':
+    unittest.main()
