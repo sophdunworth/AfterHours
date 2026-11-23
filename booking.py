@@ -166,7 +166,9 @@ def reserve(c, uid, data, now):
 def change_hold(c, uid, hold_id, action, now):
     row = c.execute("""
         SELECT h.*, e.status AS event_status, e.date AS event_date
-        FROM holds h JOIN events e ON e.id=h.event_id
+        FROM holds h
+        JOIN events e ON e.id = h.event_id
+        WHERE h.id = ? AND h.user_id = ?
     """, (hold_id, uid)).fetchone()
     if not row:
         raise PermissionError('Hold unavailable.')
