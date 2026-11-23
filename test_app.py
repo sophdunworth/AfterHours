@@ -77,7 +77,7 @@ class Flows(unittest.TestCase):
             else:
                 csrf = 'anonymous'
             csrf_header = f'X-CSRF-Token: {csrf}\r\n'
-        s = Socket(f'{method} {path} HTTP/1.0\r\nHost: localhost\r\nCookie: {cookie}\r\n{csrf_header}Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+        s = Socket(f'{method} {path} HTTP/1.0\r\nHost: localhost\r\nCookie: {cookie}\r\n{csrf_header}Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode() + body)
         app.App(s, ('127.0.0.1', 1), None)
         h, b = s.output.split(b'\r\n\r\n', 1)
         headers = {l.split(b': ', 1)[0].decode().lower(): l.split(b': ', 1)[1].decode() for l in h.split(b'\r\n')[1:] if b': ' in l}
