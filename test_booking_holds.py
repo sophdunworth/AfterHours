@@ -377,41 +377,64 @@ class BookingHoldTests(unittest.TestCase):
             self.assertEqual(c.execute('SELECT user_id FROM bookings WHERE id=?', (booking_id,)).fetchone()[0], 2)
 
     def test_v0_missing_lifecycle_columns_migrates_without_deletion(self):
-        # Separate file models the older schema before lifecycle columns existed.
+    # Create a temporary database representing the older v0 schema.
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'legacy.sqlite3'
 
-            # Create the old v0 database.
-            with closing(sqlite3.connect(path)) as legacy:
-                with legacy:
-                    legacy.executescript("""
-                    CREATE TABLE users(id INTEGER PRIMARY KEY);
-                    CREATE TABLE events(id INTEGER PRIMARY KEY, price INTEGER NOT NULL);
-                    CREATE TABLE bookings(id INTEGER PRIMARY KEY, user_id INTEGER,
-                        event_id INTEGER, quantity INTEGER, token TEXT, created TEXT);
-                    INSERT INTO users VALUES(1);
-                    INSERT INTO events VALUES(1,1200);
-                    INSERT INTO bookings VALUES(99,1,1,2,'legacy-token','2025-01-01');
-                    """)
+        # Step 1: Create the legacy database and close it.
+        with sqlite3.connect(path) as legacy:
+            legacy.executescript("""
+                CREATE TABLE users(
+                    id INTEGER PRIMARY KEY
+                );
 
-                    # Run the migration and verify the existing booking is preserved.
-                    with closing(sqlite3.connect(path)) as c:
-                        c.row_factory = sqlite3.Row
-                        c.execute('PRAGMA foreign_keys=ON')
+                CREATE TABLE events(
+                    id INTEGER PRIMARY KEY,
+                    price INTEGER NOT NULL
+                );
 
-                    with c:
-                        booking.migrate(c)
+                CREATE TABLE bookings(
+                    id INTEGER PRIMARY KEY,
+                    user_id INTEGER,
+                    event_id INTEGER,
+                    quantity INTEGER,
+                    token TEXT,
+                    created TEXT
+                );
 
-                    row = c.execute("""
-                    SELECT id, quantity, status, checked_in, unit_price
-                    FROM bookings
-                    WHERE id=99
-                    """).fetchone()
+                INSERT INTO users VALUES(1);
+                INSERT INTO events VALUES(1, 1200);
+                INSERT INTO bookings
+                VALUES(99, 1, 1, 2, 'legacy-token', '2025-01-01');
+            """)
 
-                self.assertEqual(
-                    tuple(row),
-                    (99, 2, 'confirmed', 0, 1200)
-                )
+        legacy.close()
+
+        # Step 2: Open the database for migration.
+        c = sqlite3.connect(path)
+        c.row_factory = sqlite3.Row
+        c.execute('PRAGMA foreign_keys=ON')
+
+        try:
+            with c:
+                booking.migrate(c)
+
+            # Step 3: Verify the original booking still exists.
+            row = c.execute("""
+                SELECT id, quantity, status, checked_in, unit_price
+                FROM bookings
+                WHERE id = 99
+            """).fetchone()
+
+            self.assertIsNotNone(row)
+            self.assertEqual(
+                tuple(row),
+                (99, 2, 'confirmed', 0, 1200)
+            )
+
+        finally:
+            # Close before Windows deletes the temporary database.
+            c.close()
 
 
 if __name__ == '__main__':
