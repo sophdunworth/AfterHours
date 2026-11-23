@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from urllib.request import Request, urlopen
 
 from cryptography.fernet import Fernet
+from config import required_mfa_key
 
 # Both mappings are process-local and used under app.LOCK.
 SESSIONS = {}
@@ -139,8 +140,8 @@ def check_password(password):
 
 def mfa_cipher():
     try:
-        return Fernet(os.environ.get('AH_MFA_KEY', '').encode())
-    except ValueError:
+        return Fernet(required_mfa_key().encode())
+    except (ValueError, TypeError):
         raise SecurityError('Administrator MFA is temporarily unavailable.', 503) from None
 
 

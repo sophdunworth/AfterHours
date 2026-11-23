@@ -12,3 +12,11 @@ data/*.sqlite3-*
 
 certs/
 *.pem
+
+# Never commit credentials, generated approvals, or private configuration
+.env
+.env.*
+!.env.example
+*.sqlite3-wal
+*.sqlite3-shm
+*approval*.txt

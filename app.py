@@ -9,6 +9,7 @@ from urllib.parse import quote, urlparse
 
 import booking
 import pyotp
+from config import validate_startup
 from cryptography.fernet import InvalidToken
 
 from security import (
@@ -679,7 +680,16 @@ def authorize_enrollment(email):
             raise SystemExit('An unenrolled administrator account is required.')
         c.execute('INSERT OR REPLACE INTO admin_enrollment VALUES (?, ?, ?)',
                   (user['id'], digest(code), int(time.time()) + 900))
-    print(code)
+    # MFA enrollment approvals are credentials; never print them to logs/terminal history.
+    # Store the one-time code in a restricted local file outside the repository.
+    approval_file = Path(os.environ.get('AH_MFA_APPROVAL_FILE', str(Path.home() / '.afterhours-mfa-approval.txt')))
+    approval_file.parent.mkdir(parents=True, exist_ok=True)
+    if approval_file.exists():
+        raise SystemExit('MFA approval file already exists. Securely remove it after using the previous code.')
+    fd = os.open(str(approval_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        handle.write(code + '\n')
+    print(f'MFA approval code saved to restricted local file: {approval_file}')
 
 
 def create_admin(email):
@@ -792,6 +802,10 @@ if __name__ == '__main__':
     commands.add_argument('--create-admin', metavar='ADMIN_EMAIL')
     arguments = parser.parse_args()
     os.umask(0o077)
+    try:
+        validate_startup()
+    except ValueError as exc:
+        raise SystemExit(f'Configuration error: {exc}') from None
     init()
     if arguments.approve_mfa:
         authorize_enrollment(arguments.approve_mfa)

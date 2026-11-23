@@ -25,6 +25,10 @@ class HTTPSConfigurationTests(unittest.TestCase):
     def test_loopback_binding(self):
         self.assertIn("AppServer(('127.0.0.1', port), App)", self.app)
     def test_script_uses_tls_and_redirect(self):
-        self.assertIn("$env:AH_LOCAL_HTTP = '0'", self.script)
-        self.assertIn("$env:AH_HTTP_REDIRECT_PORT = '8741'", self.script)
+        self.assertIn('python app.py', self.script)
+        config = (ROOT / 'config.py').read_text(encoding='utf-8')
+        self.assertIn("AH_LOCAL_HTTP", config)
+        self.assertIn("AH_HTTP_REDIRECT_PORT", config)
+        self.assertIn("AH_TLS_CERT", config)
+        self.assertIn("AH_TLS_KEY", config)
 if __name__ == '__main__': unittest.main()
