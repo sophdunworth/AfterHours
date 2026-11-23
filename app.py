@@ -397,9 +397,14 @@ class App(BaseHTTPRequestHandler):
                 match = re.fullmatch(r'/api/holds/([A-Za-z0-9_-]{32})/(confirm|cancel)', p)
                 if match and method == 'POST':
                     require()
-                    booking.fields(data)
+                    if match[2] == 'confirm':
+                        booking.fields(data, 'idempotency_key')
+                        key = data['idempotency_key']
+                    else:
+                        booking.fields(data)
+                        key = None
                     c.execute('BEGIN IMMEDIATE')
-                    result, status = booking.change_hold(c, actor, match[1], match[2], int(time.time()))
+                    result, status = booking.change_hold(c, actor, match[1], match[2], int(time.time()), key)
                     c.commit()
                     audit('hold_' + match[2], 'success', actor, result.get('id'))
                     return self.reply(result, status)

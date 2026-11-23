@@ -226,5 +226,84 @@ class BookingHoldTests(unittest.TestCase):
                     raise SecurityError('Keep enough capacity for bookings and holds.', 409)
 
 
+    def test_concurrent_same_key_creates_one_booking(self):
+        hold = self.reserve(1, 2)['hold']
+        gate = Barrier(2)
+
+        def confirm():
+            gate.wait()
+            with app.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                return booking.change_hold(c, 1, hold['id'], 'confirm', self.now,
+                                           'simultaneous_retry_key_1234')
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: confirm(), range(2)))
+        self.assertEqual(sorted(status for _, status in results), [200, 201])
+        self.assertEqual(results[0][0], results[1][0])
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 1)
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM checkout_idempotency').fetchone()[0], 1)
+
+    def test_same_key_returns_existing_booking(self):
+        hold = self.reserve(1, 2)['hold']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            first, status = booking.change_hold(c, 1, hold['id'], 'confirm', self.now, 'checkout_retry_key_12345')
+        self.assertEqual(status, 201)
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            second, status = booking.change_hold(c, 1, hold['id'], 'confirm', self.now + 5000, 'checkout_retry_key_12345')
+        self.assertEqual(status, 200)
+        self.assertEqual(first, second)
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 1)
+
+    def test_same_key_different_hold_rejected(self):
+        hold = self.reserve(1, 1)['hold']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            booking.change_hold(c, 1, hold['id'], 'confirm', self.now, 'checkout_conflict_key_123')
+        second_hold = self.reserve(1, 1)['hold']
+        with self.assertRaises(SecurityError):
+            with app.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                booking.change_hold(c, 1, second_hold['id'], 'confirm', self.now, 'checkout_conflict_key_123')
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 1)
+
+    def test_same_key_is_scoped_to_user(self):
+        a = self.reserve(1, 1)['hold']
+        b = self.reserve(2, 1)['hold']
+        for uid, hold in [(1,a),(2,b)]:
+            with app.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                booking.change_hold(c, uid, hold['id'], 'confirm', self.now, 'shared_checkout_key_1234')
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 2)
+
+    def test_different_key_same_completed_hold_conflicts(self):
+        hold = self.reserve(1, 1)['hold']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            booking.change_hold(c, 1, hold['id'], 'confirm', self.now, 'checkout_original_key_123')
+        with self.assertRaises(SecurityError):
+            with app.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                booking.change_hold(c, 1, hold['id'], 'confirm', self.now, 'checkout_other_key_12345')
+
+    def test_separate_purchases_different_keys(self):
+        first = self.reserve(1, 1)['hold']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            booking.change_hold(c, 1, first['id'], 'confirm', self.now, 'purchase_first_key_1234')
+        second = self.reserve(1, 1)['hold']
+        with app.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            booking.change_hold(c, 1, second['id'], 'confirm', self.now, 'purchase_second_key_123')
+        with app.connect() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM bookings').fetchone()[0], 2)
+
+
 if __name__ == '__main__':
     unittest.main()

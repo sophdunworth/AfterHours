@@ -269,7 +269,7 @@ async function checkout(eventId) {
                 return;
             }
             try {
-                const result = await api("/holds/" + hold.id + "/confirm", "POST", {});
+                const result = await api("/holds/" + hold.id + "/confirm", "POST", {idempotency_key: hold.id});
                 clearInterval(timer);
                 go("/confirmation/" + result.id);
                 await refresh();

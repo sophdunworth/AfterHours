@@ -53,6 +53,17 @@ def migrate(c):
             CHECK(sender_id != recipient_id)
         )
     """)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS checkout_idempotency(
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            operation TEXT NOT NULL CHECK(operation='confirm_hold'),
+            request_key TEXT NOT NULL,
+            hold_id TEXT NOT NULL,
+            booking_id INTEGER NOT NULL REFERENCES bookings(id),
+            PRIMARY KEY(user_id,operation,request_key),
+            UNIQUE(hold_id)
+        )
+    """)
     c.execute("CREATE INDEX IF NOT EXISTS holds_event ON holds(event_id,state,expires)")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS hold_per_user ON holds(user_id) WHERE state='active'")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_pending_transfer ON transfers(booking_id) WHERE state='pending'")
@@ -163,7 +174,21 @@ def reserve(c, uid, data, now):
     return hold_details(c, uid, event_id, now)
 
 
-def change_hold(c, uid, hold_id, action, now):
+def change_hold(c, uid, hold_id, action, now, idempotency_key=None):
+    # Called inside BEGIN IMMEDIATE; the idempotency record and booking commit together.
+    if action == 'confirm' and idempotency_key is not None:
+        if (not isinstance(idempotency_key, str)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', idempotency_key)):
+            raise InputError('Invalid idempotency key.')
+        previous = c.execute("""
+            SELECT hold_id, booking_id FROM checkout_idempotency
+            WHERE user_id=? AND operation='confirm_hold' AND request_key=?
+        """, (uid, idempotency_key)).fetchone()
+        if previous:
+            if previous['hold_id'] != hold_id:
+                raise SecurityError('Idempotency key already used for a different checkout.', 409)
+            return {'id': previous['booking_id']}, 200
+
     row = c.execute("""
         SELECT h.*, e.status AS event_status, e.date AS event_date FROM holds h JOIN events e ON e.id=h.event_id
         WHERE h.id=? AND h.user_id=?
@@ -171,6 +196,18 @@ def change_hold(c, uid, hold_id, action, now):
     if not row:
         raise PermissionError('Hold unavailable.')
     if action == 'confirm' and row['state'] == 'confirmed':
+        # The hold itself is an immutable purchase identifier, including for older clients.
+        # A different key must not claim the same completed purchase.
+        if idempotency_key is not None:
+            recorded = c.execute('SELECT request_key FROM checkout_idempotency WHERE hold_id=?',
+                                 (hold_id,)).fetchone()
+            if recorded and recorded['request_key'] != idempotency_key:
+                raise SecurityError('Checkout was already confirmed with another key.', 409)
+            if not recorded:
+                c.execute("""INSERT INTO checkout_idempotency
+                    (user_id,operation,request_key,hold_id,booking_id)
+                    VALUES (?,'confirm_hold',?,?,?)""",
+                    (uid, idempotency_key, hold_id, row['booking_id']))
         return {'id': row['booking_id']}, 200
     if action == 'cancel' and row['state'] in ('cancelled', 'expired'):
         return {'ok': True}, 200
@@ -194,6 +231,11 @@ def change_hold(c, uid, hold_id, action, now):
     """, (booking_id, hold_id, uid, now)).rowcount
     if updated != 1:
         raise SecurityError('This hold is no longer available.', 409)
+    if idempotency_key is not None:
+        c.execute("""INSERT INTO checkout_idempotency
+            (user_id,operation,request_key,hold_id,booking_id)
+            VALUES (?,'confirm_hold',?,?,?)""",
+            (uid, idempotency_key, hold_id, booking_id))
     return {'id': booking_id}, 201
 
 
