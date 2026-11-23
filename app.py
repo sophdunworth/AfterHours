@@ -220,12 +220,14 @@ class App(BaseHTTPRequestHandler):
 
     def admin_mfa(self, c, route, data, key, session):
         uid = session.user_id
-        booking.fields(data, 'code')
-        pin = data.get('code', '')
         rate_limit('admin_mfa', [('account', uid, 8), ('address', self.client_address[0], 30)], uid)
         record = c.execute('SELECT * FROM admin_mfa WHERE user_id=?', (uid,)).fetchone()
         if route == '/api/mfa/enroll' and session.stage == 'enroll' and not record:
             return self.enroll_mfa(c, uid, key, data)
+        # Verification and recovery accept only a code; enrollment additionally
+        # requires an operator approval, TOTP secret and recovery-code hashes.
+        booking.fields(data, 'code')
+        pin = data.get('code', '')
         if route not in ('/api/mfa/verify', '/api/mfa/recover') or session.stage != 'verify' or not record:
             raise PermissionError('This MFA action is unavailable.')
         if route == '/api/mfa/recover':
