@@ -1,2 +1,5 @@
-Flask>=3.0,<4
-Flask-WTF>=1.2,<2
+cryptography==48.0.1
+pyotp==2.9.0
+cffi==2.0.0; platform_python_implementation != "PyPy"
+pycparser==2.23; platform_python_implementation != "PyPy"
+tzdata==2026.6

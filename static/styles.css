@@ -998,21 +998,3 @@ footer {
 
 }
 
-
-/* Admin dashboard */
-.admin-stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:28px 0;}
-.admin-stat {display:flex;flex-direction:column;gap:12px;}
-.admin-stat span {color:var(--blush);font-size:14px;}
-.admin-stat strong {font-size:clamp(30px,4vw,52px);color:var(--ivory);line-height:1;}
-.admin-dashboard section {margin-top:30px;}
-.admin-dashboard select {max-width:170px;}
-@media (max-width:680px) {.admin-stats {grid-template-columns:1fr;}}
-
-/* Expanded admin dashboard */
-.admin-dashboard .admin-stats{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
-.admin-dashboard input[type="search"]{max-width:450px;width:100%;margin:10px 0 16px}
-.admin-dashboard .tablewrap{overflow-x:auto}
-.admin-dashboard table{min-width:680px}
-.admin-dashboard td{vertical-align:middle}
-.admin-dashboard td small{color:var(--blush)}
-.admin-dashboard button{margin:3px}

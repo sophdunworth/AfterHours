@@ -12,18 +12,20 @@ const money = n => new Intl.NumberFormat("en-IE", {
     style: "currency",
     currency: "EUR"
 }).format(n / 100), date = s => new Date(s).toLocaleString("en-IE", {
+    timeZone: "Europe/Dublin",
     weekday: "short",
     day: "numeric",
     month: "short",
     hour: "2-digit",
     minute: "2-digit"
-}), img = e => `https://images.unsplash.com/${e.image}?auto=format&fit=crop&w=850&q=85`;
+}), img = e => `https://images.unsplash.com/${encodeURIComponent(e.image)}?auto=format&fit=crop&w=850&q=85`;
 async function api(path, method = "GET", data) {
-    let r = await fetch("/api" + path, {
+    const headers = {"Content-Type": "application/json"};
+    if (method !== "GET")
+        headers["X-CSRF-Token"] = (await api("/session")).csrf;
+    const r = await fetch("/api" + path, {
         method,
-        headers: {
-            "Content-Type": "application/json"
-        },
+        headers,
         body: data === undefined ? undefined : JSON.stringify(data)
     });
     let v = await r.json();
@@ -31,6 +33,71 @@ async function api(path, method = "GET", data) {
         throw Error(v.error || "Something went wrong.");
     return v;
 }
+function enrollmentCredentials() {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    const seed = crypto.getRandomValues(new Uint8Array(20));
+    const bits = Array.from(seed, byte => byte.toString(2).padStart(8, "0")).join("");
+    const secret = bits.match(/.{5}/g).map(group => alphabet[parseInt(group, 2)]).join("");
+    const recovery = Array.from({length: 8}, () =>
+        hex(crypto.getRandomValues(new Uint8Array(16)))
+    );
+    return {secret, recovery};
+}
+
+function hex(bytes) {
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function renderMfa(stage) {
+    const enrolling = stage === "enroll";
+    const credentials = enrolling ? enrollmentCredentials() : null;
+    page("Administrator verification", enrolling
+        ? "Set up a time-based code in your authenticator app."
+        : "Enter the current six-digit code from your authenticator app.", `
+        <form class="panel narrow" id="mfaForm">
+            ${enrolling ? `<p>In your authenticator app, add a time-based entry called After Hours. Use this setup key.</p>
+                <p><code>${esc(credentials.secret)}</code></p>
+                <p>Save these single-use recovery codes somewhere private before continuing.</p>
+                <ul>${credentials.recovery.map(code => `<li><code>${esc(code)}</code></li>`).join("")}</ul>
+                <label>Approval code from the operator<input name="approval" autocomplete="off" required></label>
+                <label><input type="checkbox" required> I saved my recovery codes.</label>` : ""}
+            <label>Authenticator code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>
+            <button type="submit" class="cta">${enrolling ? "Confirm setup" : "Verify"}</button>
+        </form>
+        ${!enrolling ? `<form class="panel narrow" id="recoveryForm">
+            <label>Recovery code<input name="code" autocomplete="off" pattern="[a-f0-9]{32}" required></label>
+            <p>Recovery removes the current authenticator. An operator must approve a new setup.</p>
+            <button type="submit" class="outline">Recover account</button>
+        </form>` : ""}
+        <button type="button" class="outline" id="cancelMfa">Cancel sign-in</button>`);
+    bindForm("mfaForm", async data => {
+        if (enrolling) {
+            data.secret = credentials.secret;
+            data.recovery_hashes = await Promise.all(credentials.recovery.map(async code => {
+                const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code));
+                return hex(new Uint8Array(hash));
+            }));
+        }
+        await api(enrolling ? "/mfa/enroll" : "/mfa/verify", "POST", data);
+        await refresh();
+        go("/profile");
+    });
+    if (!enrolling)
+        bindForm("recoveryForm", async data => {
+            await api("/mfa/recover", "POST", data);
+            go("/login");
+            notify("Authenticator removed. Ask the operator to approve a new setup.");
+        });
+    document.querySelector("#cancelMfa").onclick = async () => {
+        try {
+            await api("/logout", "POST");
+            go("/login");
+        } catch (error) {
+            notify(error.message);
+        }
+    };
+}
+
 function notify(s) {
     const t = document.querySelector("#toast");
     t.textContent = s;
@@ -48,28 +115,12 @@ async function refresh() {
     saves = me ? await api("/saves") : [];
     shell();
 }
-async function loadTemplates() {
-    const paths = ["/templates/header.html", "/templates/footer.html"];
-    const responses = await Promise.all(paths.map(path => fetch(path)));
-    if (responses.some(r => !r.ok)) throw Error("Could not load header/footer templates.");
-    const [header, footer] = await Promise.all(responses.map(r => r.text()));
-    document.querySelector("#nav").innerHTML = header;
-    document.querySelector("#footer").innerHTML = footer;
-    shell();
-}
 function shell() {
-    const savedLink = document.querySelector("#savedLink");
-    const guestNav = document.querySelector("#guestNav");
-    const userNav = document.querySelector("#userNav");
-    if (!savedLink || !guestNav || !userNav) return;
-    savedLink.textContent = `The Maybe List ♡ ${saves.length || ""}`;
-    guestNav.style.display = me ? "none" : "contents";
-    userNav.innerHTML = me ? `<a href="/tickets" data-link>My Tickets</a>${me.role === "admin" ? '<a href="/admin" data-link class="optional">Admin</a>' : ""}${["host", "admin"].includes(me.role) ? '<a href="/host" data-link class="optional">Host studio</a>' : ""}<a class="outline" href="/profile" data-link>${esc(me.name.split(" ")[0])}</a>` : "";
-}
-async function loadPageTemplate(name) {
-    const response = await fetch(`/templates/pages/${name}.html`);
-    if (!response.ok) throw Error("Could not load the " + name + " page.");
-    app.innerHTML = await response.text();
+    document.querySelector("#nav").innerHTML = `<a class="logo" href="/" data-link>after hours<span>✳</span></a><div class="navlinks"><a href="/discover" data-link>Discover</a><a href="/saved" data-link class="optional">The Maybe List ♡ ${saves.length || ""}</a>${me ? `<a href="/tickets" data-link>My Tickets</a>${[
+        "host",
+        "admin"
+    ].includes(me.role) ? "<a href=\"/host\" data-link class=\"optional\">Host studio</a>" : ""}<a class="outline" href="/profile" data-link>${esc(me.name.split(" ")[0])}</a>` : "<a href=\"/login\" data-link>Log in</a><a class=\"cta\" href=\"/signup\" data-link>Sign up</a>"}</div>`;
+    document.querySelector("#footer").innerHTML = `<div class="footgrid"><div><a class="logo" href="/" data-link style="font-size:26px;color:var(--ivory)">after hours<span>✳</span></a><p>Good company. Questionable bedtimes.</p></div><div><b>Explore</b><a href="/discover" data-link>Discover events</a><a href="/saved" data-link>The Maybe List</a><a href="/tickets" data-link>My Tickets</a></div><div><b>For hosts</b><a href="/host" data-link>Host an event</a><a href="/host" data-link>Manage events</a><a href="/about" data-link>Our kind of night</a></div><div><b>The essentials</b><a href="/privacy" data-link>Privacy information</a><a href="/terms" data-link>Terms of use</a><a href="/help" data-link>Help & contact</a></div></div><div class="footerbottom"><p>© 2026 After Hours · Student project · Fictional events · No real payments</p><a href="#top">Back to top ↑</a></div>`;
 }
 function go(path) {
     history.pushState({}, "", path);
@@ -123,7 +174,7 @@ function bindForm(id, fn) {
     };
 }
 function cards(list) {
-    return list.length ? `<div class="grid">${list.map(e => `<article class="event"><div class="art"><a href="/events/${e.id}" data-link><img src="${img(e)}" alt="Atmosphere for ${esc(e.title)}" loading="lazy"><span class="type">${esc(e.category.toUpperCase())}</span><span class="art-title">${esc(e.title)}</span></a><button class="save ${saves.includes(e.id) ? "on" : ""}" data-save="${e.id}" aria-label="${saves.includes(e.id) ? "Unsave" : "Save"} ${esc(e.title)}" aria-pressed="${saves.includes(e.id)}">${saves.includes(e.id) ? "\u2665" : "\u2661"}</button></div><div class="when">${date(e.date)}</div><h3><a href="/events/${e.id}" data-link>${esc(e.title)}</a></h3><div class="meta"><span>${esc(e.venue)}</span><span class="price">${money(e.price)} ↗</span></div></article>`).join("")}</div>` : "<p class=\"empty\">No events here yet. Try a different filter or <a href=\"/discover\" data-link>explore all events</a>.</p>";
+    return list.length ? `<div class="grid">${list.map(e => `<article class="event"><div class="art"><a href="/events/${e.id}" data-link><img src="${img(e)}" alt="Atmosphere for ${esc(e.title)}" loading="lazy"><span class="type">${esc(e.category.toUpperCase())}</span><span class="art-title">${esc(e.title)}</span></a><button class="save ${saves.includes(e.id) ? "on" : ""}" data-save="${e.id}" aria-label="${saves.includes(e.id) ? "Unsave" : "Save"} ${esc(e.title)}" aria-pressed="${saves.includes(e.id)}">${saves.includes(e.id) ? "\u2665" : "\u2661"}</button></div><div class="when">${date(e.starts_at * 1000)}</div><h3><a href="/events/${e.id}" data-link>${esc(e.title)}</a></h3><div class="meta"><span>${esc(e.venue)}</span><span class="price">${money(e.price)} ↗</span></div></article>`).join("")}</div>` : "<p class=\"empty\">No events here yet. Try a different filter or <a href=\"/discover\" data-link>explore all events</a>.</p>";
 }
 app.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-save]");
@@ -143,35 +194,139 @@ app.addEventListener("click", async (e) => {
         notify(err.message);
     }
 });
-async function discover(savedOnly = false) {
-    await loadPageTemplate("discover");
-    document.title = (savedOnly ? "The Maybe List" : "Discover") + " · After Hours";
-    document.querySelector("#discover-title").textContent = savedOnly ? "The Maybe List" : "What’s your mood tonight?";
-    document.querySelector("#discover-intro").textContent = savedOnly ? "Less forgetting the plan. More making it happen." : "A few very good reasons to leave the house.";
-    const searchInput = document.querySelector("#search");
-    const categorySelect = document.querySelector("#category");
-    const whenSelect = document.querySelector("#when");
-    searchInput.value = search;
-    categorySelect.value = filter;
-    whenSelect.value = when;
+function discover(savedOnly = false) {
+    page(savedOnly ? "The Maybe List" : "What\u2019s your mood tonight?", savedOnly ? "Less forgetting the plan. More making it happen." : "A few very good reasons to leave the house.", `<div class="searchbar"><input id="search" aria-label="Search events" placeholder="Search by event or venue…" value="${esc(search)}"><select id="category" aria-label="Event category"><option value="all">Every kind of night</option>${[
+        "music",
+        "cinema",
+        "comedy",
+        "social",
+        "arts"
+    ].map(c => `<option value="${c}" ${filter === c ? "selected" : ""}>${c[0].toUpperCase() + c.slice(1)}</option>`).join("")}</select><select id="when" aria-label="Event date"><option value="all">Any date</option><option value="week">Next 7 days</option><option value="month">Next 30 days</option></select></div><div id="results"></div>`);
+    document.querySelector("#when").value = when;
     const update = () => {
-        search = searchInput.value;
-        filter = categorySelect.value;
-        when = whenSelect.value;
+        search = document.querySelector("#search").value;
+        filter = document.querySelector("#category").value;
+        when = document.querySelector("#when").value;
         const days = when === "week" ? 7 : when === "month" ? 30 : null;
         const now = new Date();
-        document.querySelector("#results").innerHTML = cards(events.filter(e =>
-            (!savedOnly || saves.includes(e.id)) &&
-            (filter === "all" || e.category === filter) &&
-            (`${e.title} ${e.venue} ${e.description}`.toLowerCase().includes(search.toLowerCase())) &&
-            (!days || (new Date(e.date) >= now && new Date(e.date) <= new Date(+now + days * 86400000)))
-        ));
+        document.querySelector("#results").innerHTML = cards(events.filter(e => (!savedOnly || saves.includes(e.id)) && (filter === "all" || e.category === filter) && (`${e.title} ${e.venue} ${e.description}`.toLowerCase().includes(search.toLowerCase())) && (!days || (e.starts_at * 1000 >= +now && e.starts_at * 1000 <= +now + days * 86400000))));
     };
-    searchInput.oninput = update;
-    categorySelect.onchange = update;
-    whenSelect.onchange = update;
+    document.querySelector("#search").oninput = update;
+    document.querySelector("#category").onchange = update;
+    document.querySelector("#when").onchange = update;
     update();
 }
+async function checkout(eventId) {
+    const details = await api("/checkout/" + eventId);
+    if (location.pathname !== "/book/" + eventId)
+        return;
+    const event = events.find(e => e.id === eventId);
+    const title = event ? esc(event.title) : "Checkout";
+    const previous = details.last_booking
+        ? `<p><a href="/confirmation/${details.last_booking}" data-link>View latest booking for this event</a></p>` : "";
+    const hold = details.hold;
+    if (hold) {
+        page("Confirm your booking", title, `
+            <form class="panel narrow" id="confirmHold">
+                <p>${hold.quantity} ticket(s) · ${money(hold.quantity * hold.unit_price)}</p>
+                <p>Time remaining <strong id="countdown" role="timer" aria-live="off"></strong></p>
+                <button class="cta" type="submit">Confirm booking</button>
+                <button class="outline" type="button" id="releaseHold">Release hold</button>
+                ${previous}
+            </form>`);
+        const countdown = document.querySelector("#countdown");
+        const deadline = performance.now() + (hold.expires - details.server_time) * 1000;
+        const timer = setInterval(updateCountdown, 250);
+        function updateCountdown() {
+            if (!countdown.isConnected) {
+                clearInterval(timer);
+                return;
+            }
+            const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+            countdown.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+            if (!seconds) {
+                clearInterval(timer);
+                countdown.textContent = "Hold expired. Reload to check availability.";
+            }
+        }
+        updateCountdown();
+        bindForm("confirmHold", async () => {
+            const result = await api("/holds/" + hold.id + "/confirm", "POST", {});
+            go("/confirmation/" + result.id);
+            await refresh();
+        });
+        document.querySelector("#releaseHold").onclick = async () => {
+            try {
+                await api("/holds/" + hold.id + "/cancel", "POST", {});
+                await checkout(eventId);
+            } catch (error) {
+                notify(error.message);
+            }
+        };
+        return;
+    }
+    const otherCheckout = details.other_event
+        ? `<p>You already have a hold. <a href="/book/${details.other_event}" data-link>Return to that checkout</a>.</p>` : "";
+    page("Reserve your tickets", title, details.other_event ? `<div class="panel">${otherCheckout}${previous}</div>`
+        : details.available ? `<form class="panel narrow" id="bookForm">
+        <label>Tickets<select name="quantity" id="quantity">${Array.from(
+            {length: Math.min(6, details.available)}, (_, i) => `<option>${i + 1}</option>`
+        ).join("")}</select></label>
+        <p>Total <b id="total">${money(details.price)}</b></p>
+        <p>Places are held for up to five minutes. No payment details are collected.</p>
+        <button class="cta" type="submit">Reserve places</button>
+        ${previous}</form>`
+        : `<div class="panel"><p>No places are available to reserve.</p>${previous}</div>`);
+    if (details.available && !details.other_event) {
+        document.querySelector("#quantity").onchange = event => {
+            document.querySelector("#total").textContent = money(details.price * Number(event.target.value));
+        };
+        bindForm("bookForm", async ({quantity}) => {
+            await api("/holds", "POST", {event_id: eventId, quantity: Number(quantity)});
+            await checkout(eventId);
+        });
+    }
+}
+
+async function transfers() {
+    const offers = await api("/transfers");
+    if (location.pathname !== "/transfers")
+        return;
+    page("Transfers", "Send the code privately. Only the intended account can accept it.", `
+        <div class="subnav"><a href="/tickets" data-link>← My Tickets</a></div>
+        ${offers.map(offer => `<section class="panel">
+            <h2>${esc(offer.title)}</h2>
+            <p>${offer.quantity} ticket(s) · ${esc(offer.direction)} · ${esc(offer.state)}</p>
+            ${offer.state === "pending" ? `<p>Expires ${date(offer.expires * 1000)}</p>` : ""}
+            ${offer.state === "pending" && offer.direction === "received" ? `
+                <form id="accept-${offer.id}">
+                    <label>Transfer code<input name="code" required minlength="32" maxlength="32" autocomplete="off"></label>
+                    <button type="submit" class="cta">Accept booking</button>
+                </form>` : ""}
+            ${offer.state === "pending" && offer.direction === "sent"
+                ? `<button class="outline" data-revoke="${offer.id}">Cancel transfer</button>` : ""}
+            ${offer.state === "accepted" && offer.direction === "received"
+                ? `<a href="/ticket/${offer.booking_id}" data-link>View ticket</a>` : ""}
+        </section>`).join("") || '<p class="panel">No transfers yet.</p>'}`);
+    for (const offer of offers) {
+        if (offer.state === "pending" && offer.direction === "received")
+            bindForm("accept-" + offer.id, async ({code}) => {
+                const result = await api("/transfers/" + offer.id + "/accept", "POST", {code});
+                go("/ticket/" + result.id);
+            });
+    }
+    document.querySelectorAll("[data-revoke]").forEach(button => {
+        button.onclick = async () => {
+            try {
+                await api("/transfers/" + button.dataset.revoke + "/cancel", "POST", {});
+                await transfers();
+            } catch (error) {
+                notify(error.message);
+            }
+        };
+    });
+}
+
 async function render() {
     try {
         let path = location.pathname;
@@ -181,10 +336,18 @@ async function render() {
             return;
         }
         if (path === "/discover")
-            return await discover();
+            return discover();
         if (path === "/saved") {
             if (auth())
-                await discover(true);
+                discover(true);
+            return;
+        }
+        if (path === "/mfa") {
+            const {stage} = await api("/session");
+            if (stage === "enroll" || stage === "verify")
+                renderMfa(stage);
+            else
+                go("/login");
             return;
         }
         if (path === "/login" || path === "/signup") {
@@ -192,82 +355,77 @@ async function render() {
                 go("/profile");
                 return;
             }
+            const {stage} = await api("/session");
+            if (stage === "enroll" || stage === "verify") {
+                go("/mfa");
+                return;
+            }
             const signup = path === "/signup";
-            await loadPageTemplate(signup ? "register" : "login");
-            document.title = (signup ? "Register" : "Log in") + " · After Hours";
+            page(signup ? "Join the good nights." : "Welcome back.", "Your next favourite memory is out there.", `<form id="authForm" class="panel narrow">${signup ? "<label>Your name<input name=\"name\" autocomplete=\"name\" required maxlength=\"100\"></label>" : ""}<label>Email address<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" minlength="8" required></label>${signup ? "<label>I\u2019m here to<select name=\"role\"><option value=\"guest\">Discover and book events</option><option value=\"host\">Host events</option></select></label><p class=\"muted\" style=\"font-size:12px\">Use fictional details for this local coursework app. No real payments or emails are sent.</p>" : ""}<button class="cta" type="submit">${signup ? "Create account" : "Log in"} ↗</button><p class="muted">${signup ? "Already coming along? <a href=\"/login\" data-link>Log in</a>" : "New around here? <a href=\"/signup\" data-link>Sign up</a>"}</p></form>`);
             bindForm("authForm", async (d) => {
-                await api(signup ? "/signup" : "/login", "POST", d);
+                const result = await api(signup ? "/signup" : "/login", "POST", d);
+                if (result.stage !== "full") {
+                    go("/mfa");
+                    return;
+                }
                 await refresh();
                 const next = new URLSearchParams(location.search).get("next");
-                go(next?.startsWith("/") && !next.startsWith("//") ? next : "/discover");
+                const destination = next?.startsWith("/") && !next.startsWith("//")
+                    && !next.includes("\\") ? next : "/discover";
+                go(destination);
             });
             return;
         }
         let match = path.match(/^\/events\/(\d+)$/);
         if (match) {
             const e = events.find(e => e.id === +match[1]);
-            if (!e) return page("Night not found", "This event may be unavailable.", '<a class="cta" href="/discover" data-link>Explore other nights ↗</a>');
-            await loadPageTemplate("event-details");
-            document.title = e.title + " · After Hours";
-            const image = document.querySelector("#event-image");
-            image.src = img(e);
-            image.alt = "Atmosphere for " + e.title;
-            document.querySelector("#event-category").textContent = e.category;
-            document.querySelector("#event-title").textContent = e.title;
-            document.querySelector("#event-description").textContent = e.description;
-            const meta = document.querySelector("#event-meta");
-            meta.innerHTML = `${date(e.date)}<br>${esc(e.venue)}<br>Hosted by ${esc(e.host)}`;
-            document.querySelector("#event-availability").textContent = Math.max(0, e.capacity - e.booked) + " places left";
-            document.querySelector("#event-price").textContent = money(e.price) + " per ticket";
-            const bookLink = document.querySelector("#event-book");
-            bookLink.href = "/book/" + e.id;
-            bookLink.textContent = e.capacity > e.booked ? "Book your night ↗" : "View availability";
-            const saveButton = document.querySelector("#event-save");
-            saveButton.dataset.save = e.id;
-            saveButton.textContent = saves.includes(e.id) ? "Saved ♥" : "Save ♡";
+            if (!e)
+                return page("Night not found", "This event may be unavailable.", "<a class=\"cta\" href=\"/discover\" data-link>Explore other nights \u2197</a>");
+            document.title = e.title + " \u00B7 After Hours";
+            app.innerHTML = `<main class="page"><a href="/discover" data-link class="muted">← Back to discover</a><div class="eventhero" style="margin-top:30px"><img src="${img(e)}" alt="Atmosphere for ${esc(e.title)}"><div><div class="eyebrow">${esc(e.category)}</div><h1>${esc(e.title)}</h1><p>${esc(e.description)}</p><p class="muted">${date(e.starts_at * 1000)}<br>${esc(e.venue)}<br>Hosted by ${esc(e.host)}</p><div class="row"><span class="pill">${e.sales_closed ? "Booking closed" : e.available + " places left"}</span><b>${money(e.price)} per ticket</b></div><a class="cta" href="/book/${e.id}" data-link>${e.available > 0 ? "Book your night \u2197" : "View availability"}</a> <button class="outline" data-save="${e.id}">${saves.includes(e.id) ? "Saved \u2665" : "Save \u2661"}</button><p style="font-size:11px;color:var(--muted)">Fictional event · Simulated booking · No payment required</p></div></div></main>`;
             return;
         }
-        match = path.match(/^\/book\/(\d+)$/);
+        match = path.match(/^\/book\/([0-9]+)$/);
         if (match) {
-            if (!auth()) return;
-            const e = events.find(e => e.id === +match[1]);
-            if (!e) return page("Night unavailable", "Please choose another event.", "");
-            await loadPageTemplate("booking");
-            document.title = "Book " + e.title + " · After Hours";
-            document.querySelector("#booking-intro").textContent = e.title;
-            const left = e.capacity - e.booked;
-            document.querySelector("#booking-content").innerHTML = left <= 0
-                ? '<p class="panel">This event is sold out.</p>'
-                : `<form id="bookForm" class="panel narrow"><h2 style="font-size:28px">${esc(e.title)}</h2><p>${date(e.date)}<br>${esc(e.venue)}</p><label>Tickets<select name="quantity" id="quantity">${Array.from({length: Math.min(6, left)}, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join("")}</select></label><p>Total: <b id="total">${money(e.price)}</b></p><p class="muted">Booked as ${esc(me.name)}. This is a simulated booking; no payment details are collected.</p><button class="cta" type="submit">Confirm booking ↗</button></form>`;
-            if (left > 0) {
-                document.querySelector("#quantity").onchange = ev => document.querySelector("#total").textContent = money(e.price * +ev.target.value);
-                bindForm("bookForm", async d => {
-                    const b = await api("/bookings", "POST", {event_id: e.id, quantity: +d.quantity});
-                    await refresh();
-                    go("/confirmation/" + b.id);
-                });
-            }
+            if (auth())
+                await checkout(Number(match[1]));
+            return;
+        }
+        if (path === "/transfers") {
+            if (auth())
+                await transfers();
             return;
         }
         if (path === "/tickets" || /^\/(ticket|confirmation)\/\d+$/.test(path)) {
             if (!auth())
                 return;
-            const bookings = await api("/bookings");
             match = path.match(/^\/(ticket|confirmation)\/(\d+)$/);
             if (match) {
-                const b = bookings.find(b => b.id === +match[2]);
-                if (!b) return page("Ticket not found", "This booking is not available for your account.", "");
-                await loadPageTemplate(match[1] === "confirmation" ? "confirmation" : "ticket");
-                document.title = (match[1] === "confirmation" ? "Booking confirmed" : "Your ticket") + " · After Hours";
-                document.querySelector("#booking-ticket").innerHTML = `<div class="ticketbox narrow"><div class="eyebrow" style="color:#65394e">AFTER HOURS / ${esc(b.status)}</div><h2>${esc(b.title)}</h2><p>${date(b.date)}<br>${esc(b.venue)}</p><p>${b.quantity} guest(s) · ${esc(me.name)} · ${money(b.price * b.quantity)}</p><hr><p>Booking #${b.id}</p><p class="ticketref">${esc(b.token)}</p><p>${b.checked_in ? "✓ Checked in" : b.status === "cancelled" ? "Cancelled — not valid for entry" : "Ready for check-in"}</p></div>`;
+                const b = await api("/bookings/" + match[2]);
+                page(match[1] === "confirmation" ? "You\u2019re going out." : "Your ticket", match[1] === "confirmation" ? "The plan is officially a plan. Your booking is saved in My Tickets." : "One reference admits the whole party.", `<div class="ticketbox narrow"><div class="eyebrow" style="color:#65394e">AFTER HOURS / ${esc(b.status)}</div><h2>${esc(b.title)}</h2><p>${date(b.starts_at * 1000)}<br>${esc(b.venue)}</p><p>${b.quantity} guest(s) · ${esc(me.name)} · ${money(b.price * b.quantity)}</p><hr><p>Booking #${b.id}</p><p class="ticketref">${esc(b.token)}</p><p>${b.checked_in ? "✓ Checked in" : b.pending ? "Suspended during transfer" : b.token ? "Ready for check-in" : "Unavailable for admission"}</p></div><div class="row no-print"><button class="outline" id="print">Print ticket</button><a href="/tickets" data-link>My Tickets ↗</a>
+                    <a href="/transfers" data-link>Transfers</a></div>
+                    ${b.transferable ? `<form id="sendTransfer" class="panel narrow">
+                        <label>Recipient’s account email<input type="email" name="email" required maxlength="254"></label>
+                        <p>Transfer all ${b.quantity} ticket(s) in this booking. The ticket is suspended while the offer is pending.</p>
+                        <button class="cta" type="submit">Create transfer</button>
+                    </form>` : ""}`);
                 document.querySelector("#print").onclick = () => window.print();
+                if (b.transferable) {
+                    bindForm("sendTransfer", async ({email}) => {
+                        const offer = await api("/bookings/" + b.id + "/transfer", "POST", {email});
+                        if (location.pathname !== path)
+                            return;
+                        page("Transfer pending", "Share this code privately with the recipient. They can accept it under My Tickets → Transfers.", `
+                            <div class="panel narrow"><label>One-time transfer code<input readonly id="transferCode"></label>
+                            <p>Copy the code before leaving this screen.</p>
+                            <a href="/transfers" data-link>View transfers</a></div>`);
+                        document.querySelector("#transferCode").value = offer.code;
+                    });
+                }
                 return;
             }
-            await loadPageTemplate("my-tickets");
-            document.title = "My Tickets · After Hours";
-            document.querySelector("#tickets-list").innerHTML = bookings.length
-                ? bookings.map(b => `<div class="panel"><div class="row between"><div><span class="status">${esc(b.status)} ${b.checked_in ? "· checked in" : ""}</span><h2 style="font-size:29px;margin-top:8px">${esc(b.title)}</h2><p class="muted">${date(b.date)} · ${esc(b.venue)}<br>${b.quantity} ticket(s) · ${money(b.price * b.quantity)}</p></div><div class="row"><a class="outline" href="/ticket/${b.id}" data-link>View ticket</a>${b.status === "confirmed" && !b.checked_in ? `<button class="mini danger" data-cancel="${b.id}">Cancel booking</button>` : ""}</div></div></div>`).join("")
-                : '<div class="panel"><p>No tickets yet. Let’s find your next night.</p><a class="cta" href="/discover" data-link>Discover events ↗</a></div>';
+            const bookings = await api("/bookings");
+            page("My Tickets", "Good nights, all in one place.", '<div class="subnav"><a class="outline" href="/transfers" data-link>Transfers</a></div>' + (bookings.length ? bookings.map(b => `<div class="panel"><div class="row between"><div><span class="status">${esc(b.status)} ${b.checked_in ? "\u00B7 checked in" : ""}</span><h2 style="font-size:29px;margin-top:8px">${esc(b.title)}</h2><p class="muted">${date(b.starts_at * 1000)} · ${esc(b.venue)}<br>${b.quantity} ticket(s) · ${money(b.price * b.quantity)}</p></div><div class="row"><a class="outline" href="/ticket/${b.id}" data-link>View ticket</a>${b.status === "confirmed" && !b.checked_in ? `<button class="mini danger" data-cancel="${b.id}">Cancel booking</button>` : ""}</div></div></div>`).join("") : "<div class=\"panel\"><p>No tickets yet. Let\u2019s find your next night.</p><a class=\"cta\" href=\"/discover\" data-link>Discover events \u2197</a></div>"));
             document.querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => {
                 if (!confirm("Cancel this booking? Your tickets will no longer be valid."))
                     return;
@@ -296,24 +454,6 @@ async function render() {
                 notify("Profile updated.");
                 render();
             });
-            if (me.role === "guest") {
-                const request = await api("/host-request");
-                const area = document.createElement("section");
-                area.className = "panel narrow";
-                if (request?.status === "pending") {
-                    area.innerHTML = `<h2>Become a host</h2><p>Your request is awaiting administrator review.</p><p class="muted">Submitted: ${esc(request.created)}</p>`;
-                } else {
-                    area.innerHTML = `<h2>Become a host</h2>${request?.status === "rejected" ? '<p>Your previous request was declined. You can submit another application.</p>' : '<p>Want to organise events on After Hours? Apply for Host access.</p>'}<form id="hostRequestForm"><label>Why would you like to host events?<textarea name="reason" required minlength="20" maxlength="1000" rows="5" placeholder="Tell us about the events you plan to organise"></textarea></label><button class="cta" type="submit">Request Host Access ↗</button></form>`;
-                }
-                document.querySelector("#app main")?.appendChild(area);
-                if (!document.querySelector("#app main")) app.appendChild(area);
-                if (!request || request.status === "rejected") {
-                    bindForm("hostRequestForm", async d => {
-                        await api("/host-request", "POST", d);
-                        notify("Host request submitted."); await render();
-                    });
-                }
-            }
             document.querySelector("#logout").onclick = async () => {
                 await api("/logout", "POST", {});
                 await refresh();
@@ -328,7 +468,7 @@ async function render() {
             ]))
                 return;
             const list = await api("/host/events");
-            page("The host studio.", "Give people a good reason to go out.", `<div class="subnav"><a href="/host/new" data-link>Create event ↗</a><a href="/checkin" data-link>Door check-in</a>${me.role === "admin" ? "<a href=\"/admin\" data-link>Manage users</a>" : ""}</div><div class="row"><span class="pill">${list.length} events</span><span class="pill">${list.reduce((n, e) => n + e.booked, 0)} confirmed guests</span></div>${list.length ? list.map(e => `<div class="panel"><div class="row between"><div><span class="status">${esc(e.status)} · ${esc(e.category)}</span><h2 style="font-size:28px;margin-top:10px">${esc(e.title)}</h2><p class="muted">${date(e.date)} · ${e.booked}/${e.capacity} places booked</p></div><div class="row"><a class="outline" href="/host/edit/${e.id}" data-link>Edit</a><a class="outline" href="/host/attendees/${e.id}" data-link>Attendees</a><button class="mini danger" data-delete="${e.id}">Delete</button></div></div></div>`).join("") : "<p class=\"panel\">Your first good night starts with an event. Choose Create event to begin.</p>"}`);
+            page("The host studio.", "Give people a good reason to go out.", `<div class="subnav"><a href="/host/new" data-link>Create event ↗</a><a href="/checkin" data-link>Door check-in</a>${me.role === "admin" ? "<a href=\"/admin\" data-link>Manage users</a>" : ""}</div><div class="row"><span class="pill">${list.length} events</span><span class="pill">${list.reduce((n, e) => n + e.booked, 0)} confirmed guests</span></div>${list.length ? list.map(e => `<div class="panel"><div class="row between"><div><span class="status">${esc(e.status)} · ${esc(e.category)}</span><h2 style="font-size:28px;margin-top:10px">${esc(e.title)}</h2><p class="muted">${esc(e.date.replace("T", " "))} · ${e.booked}/${e.capacity} places booked</p></div><div class="row"><a class="outline" href="/host/edit/${e.id}" data-link>Edit</a><a class="outline" href="/host/attendees/${e.id}" data-link>Attendees</a><button class="mini danger" data-delete="${e.id}">Delete</button></div></div></div>`).join("") : "<p class=\"panel\">Your first good night starts with an event. Choose Create event to begin.</p>"}`);
             document.querySelectorAll("[data-delete]").forEach(b => b.onclick = async () => {
                 if (!confirm("Delete this event? Events with bookings must be cancelled instead."))
                     return;
@@ -367,13 +507,13 @@ async function render() {
                 if (!e)
                     return page("Event not found", "You cannot edit this event.", "");
             }
-            page(eid ? "Set the scene." : "Create a good night.", "Draft it, make it yours, then publish when you\u2019re ready.", `<form class="panel" id="eventForm"><div class="formgrid"><label>Event title<input name="title" required value="${esc(e.title)}"></label><label>Category<select name="category">${[
+            page(eid ? "Set the scene." : "Create a good night.", "Draft it, make it yours, then publish when you\u2019re ready.", `<form class="panel" id="eventForm"><div class="formgrid"><label>Event title<input name="title" maxlength="120" required value="${esc(e.title)}"></label><label>Category<select name="category">${[
                 "music",
                 "cinema",
                 "comedy",
                 "social",
                 "arts"
-            ].map(x => `<option ${e.category === x ? "selected" : ""}>${x}</option>`).join("")}</select></label><label>Date and time<input type="datetime-local" name="date" required value="${esc(e.date)}"></label><label>Venue<input name="venue" required value="${esc(e.venue)}"></label><label>Price in euro<input name="price" type="number" min="0" step="0.01" required value="${e.price / 100}"></label><label>Capacity<input name="capacity" type="number" min="1" required value="${e.capacity}"></label></div><label>Description<textarea name="description" required>${esc(e.description)}</textarea></label><div class="formgrid"><label>Cover image<select name="image">${[
+            ].map(x => `<option ${e.category === x ? "selected" : ""}>${x}</option>`).join("")}</select></label><label>Date and time<input type="datetime-local" name="date" required value="${esc(e.date)}"></label><label>Venue<input name="venue" maxlength="160" required value="${esc(e.venue)}"></label><label>Price in euro<input name="price" type="number" min="0" max="99999.99" step="0.01" required value="${e.price / 100}"></label><label>Capacity<input name="capacity" type="number" min="1" max="100000" required value="${e.capacity}"></label></div><label>Description<textarea name="description" maxlength="4000" required>${esc(e.description)}</textarea></label><div class="formgrid"><label>Cover image<select name="image">${[
                 [
                     "photo-1514525253161-7a46d19cd819",
                     "Concert lights"
@@ -398,9 +538,9 @@ async function render() {
                 "draft",
                 "published",
                 "cancelled"
-            ].map(x => `<option ${e.status === x ? "selected" : ""}>${x}</option>`).join("")}</select></label></div><p class="muted">Cancelling an event also cancels its bookings. Existing booking history is preserved.</p><button class="cta" type="submit">Save event ↗</button> <a class="outline" href="/host" data-link>Back to studio</a></form>`);
+            ].map(x => `<option ${e.status === x ? "selected" : ""}>${x}</option>`).join("")}</select></label></div><p class="muted">Cancelling releases holds and cancels unused bookings. Admission history is preserved.</p><button class="cta" type="submit">Save event ↗</button> <a class="outline" href="/host" data-link>Back to studio</a></form>`);
             bindForm("eventForm", async (d) => {
-                await api("/host/events" + (eid ? "/" + eid : ""), eid ? "PATCH" : "POST", d);
+                await api("/host/events" + (eid ? "/" + eid : ""), eid ? "PATCH" : "POST", {...d, capacity: Number(d.capacity)});
                 await refresh();
                 go("/host");
                 notify("Event saved.");
@@ -415,7 +555,7 @@ async function render() {
             ]))
                 return;
             const list = await api("/host/events/" + match[1] + "/attendees");
-            page("Who\u2019s coming?", "Booking history and arrival status for this event.", `<div class="subnav"><a href="/host" data-link>← Host studio</a><a href="/checkin" data-link>Door check-in</a></div><div class="panel tablewrap"><table><thead><tr><th>Guest</th><th>Tickets</th><th>Status</th><th>Arrival</th></tr></thead><tbody>${list.map(b => `<tr><td>${esc(b.name)}<br><span class="muted">${esc(b.email)}</span></td><td>${b.quantity}</td><td>${esc(b.status)}</td><td>${b.checked_in ? "Checked in" : "Not checked in"}</td></tr>`).join("") || "<tr><td colspan=\"4\">No bookings yet.</td></tr>"}</tbody></table></div>`);
+            page("Who\u2019s coming?", "Booking history and arrival status for this event.", `<div class="subnav"><a href="/host" data-link>← Host studio</a><a href="/checkin" data-link>Door check-in</a></div><div class="panel tablewrap"><table><thead><tr><th>Guest</th><th>Tickets</th><th>Status</th><th>Arrival</th></tr></thead><tbody>${list.map(b => `<tr><td>${esc(b.name)}</td><td>${b.quantity}</td><td>${esc(b.status)}</td><td>${b.checked_in ? "Checked in" : "Not checked in"}</td></tr>`).join("") || "<tr><td colspan=\"4\">No bookings yet.</td></tr>"}</tbody></table></div>`);
             return;
         }
         if (path === "/checkin") {
@@ -433,62 +573,28 @@ async function render() {
             return;
         }
         if (path === "/admin") {
-            if (!auth(["admin"])) return;
-            await loadPageTemplate("admin");
-            document.title = "Administration · After Hours";
-            const [overview, users, allEvents, bookings, logs] = await Promise.all([
-                api("/admin/overview"), api("/admin/users"), api("/admin/events"),
-                api("/admin/bookings"), api("/admin/audit")
-            ]);
-            for (const [id, value] of Object.entries({
-                "admin-user-count": overview.users, "admin-host-count": overview.hosts,
-                "admin-event-count": overview.published, "admin-pending-count": overview.pending,
-                "admin-booking-count": overview.bookings
-            })) document.getElementById(id).textContent = value;
-
-            const tbody = document.getElementById("admin-users-body");
-            function drawUsers(term = "") {
-                const matches = users.filter(u => `${u.name} ${u.email}`.toLowerCase().includes(term.toLowerCase()));
-                tbody.innerHTML = matches.map(u => `<tr><td>${u.id}</td><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select data-role="${u.id}" aria-label="Role for ${esc(u.name)}" ${u.id === me.id ? "disabled" : ""}>${["guest", "host", "admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></td></tr>`).join("") || '<tr><td colspan="4">No matching accounts.</td></tr>';
-                tbody.querySelectorAll("[data-role]").forEach(select => {
-                    select.addEventListener("change", async () => {
-                        select.disabled = true;
-                        try {
-                            await api("/admin/users/" + select.dataset.role, "PATCH", {role: select.value});
-                            notify("Role updated and logged."); await refresh(); await render();
-                        } catch (error) { notify(error.message); await render(); }
+            if (!auth([
+                "admin"
+            ]))
+                return;
+            const users = await api("/admin/users");
+            page("Behind the scenes.", "Manage the people who make the nights happen.", `<div class="subnav"><a href="/host" data-link>All events</a><a href="/checkin" data-link>Door check-in</a></div><div class="panel tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>${users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><select data-role="${u.id}" aria-label="Role for ${esc(u.name)}" ${u.id === me.id ? "disabled" : ""}>${[
+                "guest",
+                "host",
+                "admin"
+            ].map(r => `<option ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table></div>`);
+            document.querySelectorAll("[data-role]").forEach(s => s.onchange = async () => {
+                try {
+                    await api("/admin/users/" + s.dataset.role, "PATCH", {
+                        role: s.value
                     });
-                });
-            }
-            drawUsers();
-            document.getElementById("admin-user-search").addEventListener("input", e => drawUsers(e.target.value));
-            document.getElementById("admin-events-body").innerHTML = allEvents.map(e => `<tr>
-                <td><strong>${esc(e.title)}</strong><br><small>${esc(e.venue)}</small></td>
-                <td>${esc(e.host_name)}<br><small>${esc(e.host_email)}</small></td>
-                <td>${esc(e.date)}</td><td><span class="status">${esc(e.status)}</span></td>
-                <td>${e.status === "pending" ? `<button class="mini" data-moderate="${e.id}" data-status="published">Approve</button> <button class="mini danger" data-moderate="${e.id}" data-status="rejected">Reject</button>` : "—"}</td>
-            </tr>`).join("") || '<tr><td colspan="5">No events.</td></tr>';
-            document.querySelectorAll("[data-moderate]").forEach(button => button.addEventListener("click", async () => {
-                const action = button.dataset.status;
-                if (!confirm(`${action === "published" ? "Approve" : "Reject"} this event?`)) return;
-                button.disabled = true;
-                try {
-                    await api(`/admin/events/${button.dataset.moderate}/moderate`, "PATCH", {status: action});
-                    await refresh(); await render(); notify("Moderation decision saved and logged.");
-                } catch (error) { button.disabled = false; notify(error.message); }
-            }));
-            document.getElementById("admin-bookings-body").innerHTML = bookings.map(b => `<tr><td>#${b.id}</td><td>${esc(b.user_name)}<br><small>${esc(b.user_email)}</small></td><td>${esc(b.event_title)}</td><td>${b.quantity}</td><td>${esc(b.status)}</td><td>${b.checked_in ? "Yes" : "No"}</td></tr>`).join("") || '<tr><td colspan="6">No bookings yet.</td></tr>';
-            const hostRequests = await api("/admin/host-requests");
-            document.getElementById("admin-host-requests-body").innerHTML = hostRequests.map(r => `<tr><td>${esc(r.name)}<br><small>${esc(r.email)}</small></td><td>${esc(r.reason)}</td><td>${esc(r.created)}</td><td>${esc(r.status)}</td><td>${r.status === "pending" ? `<button class="mini" data-host-request="${r.id}" data-decision="approved">Approve</button> <button class="mini danger" data-host-request="${r.id}" data-decision="rejected">Reject</button>` : "—"}</td></tr>`).join("") || '<tr><td colspan="5">No host applications.</td></tr>';
-            document.querySelectorAll("[data-host-request]").forEach(button => button.addEventListener("click", async () => {
-                if (!confirm(`${button.dataset.decision === "approved" ? "Approve" : "Reject"} this Host request?`)) return;
-                button.disabled = true;
-                try {
-                    await api(`/admin/host-requests/${button.dataset.hostRequest}/review`, "PATCH", {decision: button.dataset.decision});
-                    notify("Host request reviewed and logged."); await refresh(); await render();
-                } catch (error) { button.disabled = false; notify(error.message); }
-            }));
-            document.getElementById("admin-audit-body").innerHTML = logs.map(a => `<tr><td>${esc(a.created)}</td><td>${esc(a.actor_email)}</td><td>${esc(a.action)}</td><td>${esc(a.target_type)} #${a.target_id}</td><td>${esc(a.details)}</td></tr>`).join("") || '<tr><td colspan="5">No actions logged yet.</td></tr>';
+                    notify("Role updated.");
+                }
+                catch (e) {
+                    notify(e.message);
+                    render();
+                }
+            });
             return;
         }
         const info = {
@@ -524,10 +630,4 @@ async function render() {
         page("A pause in the plans.", e.message, "<a class=\"cta\" href=\"/\" data-link>Back home \u2197</a>");
     }
 }
-document.addEventListener("click", e => {
-    if (e.target.closest("#backToTop")) {
-        e.preventDefault();
-        window.scrollTo({top: 0, behavior: "smooth"});
-    }
-});
-loadTemplates().then(refresh).then(render).catch(e => page("Could not connect", e.message, "<p>Start the local application server, then reload this page.</p>"));
+refresh().then(() => render()).catch(e => page("Could not connect", e.message, "<p>Start the local application server, then reload this page.</p>"));
