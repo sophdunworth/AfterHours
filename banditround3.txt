@@ -1,0 +1,173 @@
+Run started:2026-12-02 16:21:09.600748+00:00
+
+Test results:
+>> Issue: [B107:hardcoded_password_default] Possible hardcoded password: ''
+   Severity: Low   Confidence: Medium
+   CWE: CWE-259 (https://cwe.mitre.org/data/definitions/259.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b107_hardcoded_password_default.html
+   Location: .\app.py:167:4
+166	
+167	    def cookie(self, token=''):
+168	        value = f'ah_session={token}; HttpOnly; SameSite=Lax; Path=/'
+169	        if COOKIE_SECURE:
+170	            value += '; Secure'
+171	        if not token:
+172	            value += '; Max-Age=0'
+173	        return {'Set-Cookie': value}
+174	
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Medium
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\app.py:392:37
+391	                if p == '/api/events' and method == 'GET':
+392	                    rows = c.execute("""
+393	                        SELECT e.*, u.name AS host,
+394	                    """ + booking.OCCUPANCY + """
+395	                        AS booked FROM events e JOIN users u ON e.host_id=u.id
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Medium
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\app.py:497:40
+496	                    if action is None and method == 'GET':
+497	                        row = c.execute("""
+498	                            SELECT b.id,b.event_id,b.quantity,b.status,b.checked_in,b.token,
+499	                                   e.title,e.date,e.venue,e.status AS event_status,
+500	                                   COALESCE(b.unit_price,e.price) AS price,
+501	                        """ + booking.PENDING + """ AS pending,
+502	                            EXISTS(SELECT 1 FROM transfers t WHERE t.booking_id=b.id AND t.state='accepted') AS transferred
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Medium
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\app.py:501:48
+500	                                   COALESCE(b.unit_price,e.price) AS price,
+501	                        """ + booking.PENDING + """ AS pending,
+502	                            EXISTS(SELECT 1 FROM transfers t WHERE t.booking_id=b.id AND t.state='accepted') AS transferred
+503	                            FROM bookings b JOIN events e ON e.id=b.event_id
+504	                            WHERE b.id=? AND b.user_id=?
+505	                        """, (now, booking_id, actor)).fetchone()
+506	                        if not row:
+507	                            raise PermissionError('Booking not found.')
+508	                        start = booking.event_start(row['date'])
+509	                        eligible = row['status'] == 'confirmed' and row['event_status'] == 'published' and not row['checked_in']
+510	                        live = eligible and not row['pending'] and now < start + 86400
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Medium
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\app.py:561:46
+560	                        if eid:
+561	                            taken = c.execute("SELECT " + booking.OCCUPANCY + " FROM events e WHERE e.id=?",
+562	                                              (now, eid)).fetchone()[0]
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Low
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\booking.py:49:10
+48	        raise ValueError('Unexpected transition parameters')
+49	    sql = f'UPDATE {real_table} SET {column}=? WHERE id=? AND {column}=?' + extra_where
+50	    if c.execute(sql, (target, record_id, current, *params)).rowcount != 1:
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Medium
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\booking.py:234:22
+233	    """, (uid, event_id, now)).fetchone()
+234	    event = c.execute("SELECT e.*, " + OCCUPANCY + " AS reserved FROM events e WHERE e.id=?",
+235	                      (now, event_id)).fetchone()
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Medium
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\booking.py:420:20
+419	        raise InputError('Enter the full ticket reference.')
+420	    row = c.execute("""
+421	        SELECT b.id,b.quantity,b.status,b.checked_in,e.host_id,e.date,e.status AS event_status,
+422	    """ + PENDING + """
+423	        AS pending FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.token=?
+
+--------------------------------------------------
+>> Issue: [B310:blacklist] Audit url open for permitted schemes. Allowing use of file:/ or custom schemes is often unexpected.
+   Severity: Medium   Confidence: High
+   CWE: CWE-22 (https://cwe.mitre.org/data/definitions/22.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b310-urllib-urlopen
+   Location: .\security.py:132:13
+131	    try:
+132	        with urlopen(request, timeout=3) as response:
+133	            result = response.read(100_001).decode('ascii')
+
+--------------------------------------------------
+>> Issue: [B105:hardcoded_password_string] Possible hardcoded password: 'AfterHours2026!'
+   Severity: Low   Confidence: Medium
+   CWE: CWE-259 (https://cwe.mitre.org/data/definitions/259.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html
+   Location: .\test_app.py:99:54
+98	        code, response, h = self.req('/api/login', 'POST',
+99	                                     {'email': email, 'password': 'AfterHours2026!'})
+100	        self.assertEqual(code, 200, response)
+
+--------------------------------------------------
+>> Issue: [B105:hardcoded_password_string] Possible hardcoded password: 'x'
+   Severity: Low   Confidence: Medium
+   CWE: CWE-259 (https://cwe.mitre.org/data/definitions/259.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html
+   Location: .\test_app.py:197:89
+196	        self.assertEqual(self.req('/api/me', cookie=g)[1]['name'], 'New Name')
+197	        self.assertEqual(self.req('/api/signup', 'POST', {'name': 'New', 'email': 'bad', 'password': 'x'})[0], 400)
+198	        self.assertEqual(self.req('/api/login', 'POST', {'email': 'guest@afterhours.local', 'password': 'wrongpass'})[0], 401)
+
+--------------------------------------------------
+>> Issue: [B105:hardcoded_password_string] Possible hardcoded password: 'wrongpass'
+   Severity: Low   Confidence: Medium
+   CWE: CWE-259 (https://cwe.mitre.org/data/definitions/259.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html
+   Location: .\test_app.py:198:92
+197	        self.assertEqual(self.req('/api/signup', 'POST', {'name': 'New', 'email': 'bad', 'password': 'x'})[0], 400)
+198	        self.assertEqual(self.req('/api/login', 'POST', {'email': 'guest@afterhours.local', 'password': 'wrongpass'})[0], 401)
+199	        self.req('/api/logout', 'POST', {}, g)
+
+--------------------------------------------------
+>> Issue: [B608:hardcoded_sql_expressions] Possible SQL injection vector through string-based query construction.
+   Severity: Medium   Confidence: Medium
+   CWE: CWE-89 (https://cwe.mitre.org/data/definitions/89.html)
+   More Info: https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html
+   Location: .\test_booking_holds.py:220:33
+219	            c.execute('BEGIN IMMEDIATE')
+220	            occupied = c.execute('SELECT ' + booking.OCCUPANCY + ' FROM events e WHERE e.id=?',
+221	                                 (self.now, 1)).fetchone()[0]
+
+--------------------------------------------------
+
+Code scanned:
+	Total lines of code: 2196
+	Total lines skipped (#nosec): 0
+	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 0
+
+Run metrics:
+	Total issues (by severity):
+		Undefined: 0
+		Low: 4
+		Medium: 9
+		High: 0
+	Total issues (by confidence):
+		Undefined: 0
+		Low: 1
+		Medium: 11
+		High: 1
+Files skipped (0):

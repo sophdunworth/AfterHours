@@ -38,7 +38,10 @@ DUMMY_PASSWORD = password_hash(secrets.token_urlsafe(32))
 COOKIE_SECURE = os.environ.get('AH_LOCAL_HTTP') != '1'
 DEMO_ACCOUNTS = os.environ.get('AH_DEMO_ACCOUNTS') == '1'
 DEMO_EMAILS = {'guest@afterhours.local', 'host@afterhours.local', 'admin@afterhours.local'}
-DEMO_PASSWORD = 'AfterHours2026!'
+DEMO_PASSWORD = os.environ.get("AH_DEMO_PASSWORD")
+
+if not DEMO_PASSWORD:
+    raise RuntimeError("AH_DEMO_PASSWORD environment variable is required.")
 
 
 def init_security(c):
