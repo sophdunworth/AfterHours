@@ -1,0 +1,486 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+
+<meta charset="UTF-8">
+
+<title>
+    Bandit Report
+</title>
+
+<style>
+
+html * {
+    font-family: "Arial", sans-serif;
+}
+
+pre {
+    font-family: "Monaco", monospace;
+}
+
+.bordered-box {
+    border: 1px solid black;
+    padding-top:.5em;
+    padding-bottom:.5em;
+    padding-left:1em;
+}
+
+.metrics-box {
+    font-size: 1.1em;
+    line-height: 130%;
+}
+
+.metrics-title {
+    font-size: 1.5em;
+    font-weight: 500;
+    margin-bottom: .25em;
+}
+
+.issue-description {
+    font-size: 1.3em;
+    font-weight: 500;
+}
+
+.candidate-issues {
+    margin-left: 2em;
+    border-left: solid 1px; LightGray;
+    padding-left: 5%;
+    margin-top: .2em;
+    margin-bottom: .2em;
+}
+
+.issue-block {
+    border: 1px solid LightGray;
+    padding-left: .5em;
+    padding-top: .5em;
+    padding-bottom: .5em;
+    margin-bottom: .5em;
+}
+
+.issue-sev-high {
+    background-color: Pink;
+}
+
+.issue-sev-medium {
+    background-color: NavajoWhite;
+}
+
+.issue-sev-low {
+    background-color: LightCyan;
+}
+
+</style>
+</head>
+
+<body>
+
+<div id="metrics">
+    <div class="metrics-box bordered-box">
+        <div class="metrics-title">
+            Metrics:<br>
+        </div>
+        Total lines of code: <span id="loc">2191</span><br>
+        Total lines skipped (#nosec): <span id="nosec">0</span>
+    </div>
+</div>
+
+
+
+
+<br>
+<div id="results">
+    
+<div id="issue-0">
+<div class="issue-block issue-sev-low">
+    <b>hardcoded_password_string: </b> Possible hardcoded password: 'AfterHours2026!'<br>
+    <b>Test ID:</b> B105<br>
+    <b>Severity: </b>LOW<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/259.html" target="_blank">CWE-259</a><br>
+    <b>File: </b><a href=".\app.py" target="_blank">.\app.py</a><br>
+    <b>Line number: </b>41<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html</a><br>
+
+<div class="code">
+<pre>
+40	DEMO_EMAILS = {&#x27;guest@afterhours.local&#x27;, &#x27;host@afterhours.local&#x27;, &#x27;admin@afterhours.local&#x27;}
+41	DEMO_PASSWORD = &#x27;AfterHours2026!&#x27;
+42	
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-1">
+<div class="issue-block issue-sev-low">
+    <b>hardcoded_password_default: </b> Possible hardcoded password: ''<br>
+    <b>Test ID:</b> B107<br>
+    <b>Severity: </b>LOW<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/259.html" target="_blank">CWE-259</a><br>
+    <b>File: </b><a href=".\app.py" target="_blank">.\app.py</a><br>
+    <b>Line number: </b>164<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b107_hardcoded_password_default.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b107_hardcoded_password_default.html</a><br>
+
+<div class="code">
+<pre>
+163	
+164	    def cookie(self, token=&#x27;&#x27;):
+165	        value = f&#x27;ah_session={token}; HttpOnly; SameSite=Lax; Path=/&#x27;
+166	        if COOKIE_SECURE:
+167	            value += &#x27;; Secure&#x27;
+168	        if not token:
+169	            value += &#x27;; Max-Age=0&#x27;
+170	        return {&#x27;Set-Cookie&#x27;: value}
+171	
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-2">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\app.py" target="_blank">.\app.py</a><br>
+    <b>Line number: </b>389<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+388	                if p == &#x27;/api/events&#x27; and method == &#x27;GET&#x27;:
+389	                    rows = c.execute(&quot;&quot;&quot;
+390	                        SELECT e.*, u.name AS host,
+391	                    &quot;&quot;&quot; + booking.OCCUPANCY + &quot;&quot;&quot;
+392	                        AS booked FROM events e JOIN users u ON e.host_id=u.id
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-3">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\app.py" target="_blank">.\app.py</a><br>
+    <b>Line number: </b>494<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+493	                    if action is None and method == &#x27;GET&#x27;:
+494	                        row = c.execute(&quot;&quot;&quot;
+495	                            SELECT b.id,b.event_id,b.quantity,b.status,b.checked_in,b.token,
+496	                                   e.title,e.date,e.venue,e.status AS event_status,
+497	                                   COALESCE(b.unit_price,e.price) AS price,
+498	                        &quot;&quot;&quot; + booking.PENDING + &quot;&quot;&quot; AS pending,
+499	                            EXISTS(SELECT 1 FROM transfers t WHERE t.booking_id=b.id AND t.state=&#x27;accepted&#x27;) AS transferred
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-4">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\app.py" target="_blank">.\app.py</a><br>
+    <b>Line number: </b>498<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+497	                                   COALESCE(b.unit_price,e.price) AS price,
+498	                        &quot;&quot;&quot; + booking.PENDING + &quot;&quot;&quot; AS pending,
+499	                            EXISTS(SELECT 1 FROM transfers t WHERE t.booking_id=b.id AND t.state=&#x27;accepted&#x27;) AS transferred
+500	                            FROM bookings b JOIN events e ON e.id=b.event_id
+501	                            WHERE b.id=? AND b.user_id=?
+502	                        &quot;&quot;&quot;, (now, booking_id, actor)).fetchone()
+503	                        if not row:
+504	                            raise PermissionError(&#x27;Booking not found.&#x27;)
+505	                        start = booking.event_start(row[&#x27;date&#x27;])
+506	                        eligible = row[&#x27;status&#x27;] == &#x27;confirmed&#x27; and row[&#x27;event_status&#x27;] == &#x27;published&#x27; and not row[&#x27;checked_in&#x27;]
+507	                        live = eligible and not row[&#x27;pending&#x27;] and now &lt; start + 86400
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-5">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\app.py" target="_blank">.\app.py</a><br>
+    <b>Line number: </b>558<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+557	                        if eid:
+558	                            taken = c.execute(&quot;SELECT &quot; + booking.OCCUPANCY + &quot; FROM events e WHERE e.id=?&quot;,
+559	                                              (now, eid)).fetchone()[0]
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-6">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>LOW<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\booking.py" target="_blank">.\booking.py</a><br>
+    <b>Line number: </b>49<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+48	        raise ValueError(&#x27;Unexpected transition parameters&#x27;)
+49	    sql = f&#x27;UPDATE {real_table} SET {column}=? WHERE id=? AND {column}=?&#x27; + extra_where
+50	    if c.execute(sql, (target, record_id, current, *params)).rowcount != 1:
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-7">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\booking.py" target="_blank">.\booking.py</a><br>
+    <b>Line number: </b>234<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+233	    &quot;&quot;&quot;, (uid, event_id, now)).fetchone()
+234	    event = c.execute(&quot;SELECT e.*, &quot; + OCCUPANCY + &quot; AS reserved FROM events e WHERE e.id=?&quot;,
+235	                      (now, event_id)).fetchone()
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-8">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\booking.py" target="_blank">.\booking.py</a><br>
+    <b>Line number: </b>420<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+419	        raise InputError(&#x27;Enter the full ticket reference.&#x27;)
+420	    row = c.execute(&quot;&quot;&quot;
+421	        SELECT b.id,b.quantity,b.status,b.checked_in,e.host_id,e.date,e.status AS event_status,
+422	    &quot;&quot;&quot; + PENDING + &quot;&quot;&quot;
+423	        AS pending FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.token=?
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-9">
+<div class="issue-block issue-sev-high">
+    <b>flask_debug_true: </b> A Flask app appears to be run with debug=True, which exposes the Werkzeug debugger and allows the execution of arbitrary code.<br>
+    <b>Test ID:</b> B201<br>
+    <b>Severity: </b>HIGH<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/94.html" target="_blank">CWE-94</a><br>
+    <b>File: </b><a href=".\demo_app.py" target="_blank">.\demo_app.py</a><br>
+    <b>Line number: </b>39<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b201_flask_debug_true.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b201_flask_debug_true.html</a><br>
+
+<div class="code">
+<pre>
+38	if __name__ == &#x27;__main__&#x27;:
+39	    app.run(debug=True)
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-10">
+<div class="issue-block issue-sev-high">
+    <b>hashlib: </b> Use of weak SHA1 hash for security. Consider usedforsecurity=False<br>
+    <b>Test ID:</b> B324<br>
+    <b>Severity: </b>HIGH<br>
+    <b>Confidence: </b>HIGH<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/327.html" target="_blank">CWE-327</a><br>
+    <b>File: </b><a href=".\security.py" target="_blank">.\security.py</a><br>
+    <b>Line number: </b>123<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b324_hashlib.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b324_hashlib.html</a><br>
+
+<div class="code">
+<pre>
+122	        raise InputError(&#x27;Choose a less common password.&#x27;)
+123	    full_hash = hashlib.sha1(password.encode()).hexdigest().upper()
+124	    request = Request(&#x27;https://api.pwnedpasswords.com/range/&#x27; + full_hash[:5],
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-11">
+<div class="issue-block issue-sev-medium">
+    <b>blacklist: </b> Audit url open for permitted schemes. Allowing use of file:/ or custom schemes is often unexpected.<br>
+    <b>Test ID:</b> B310<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>HIGH<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/22.html" target="_blank">CWE-22</a><br>
+    <b>File: </b><a href=".\security.py" target="_blank">.\security.py</a><br>
+    <b>Line number: </b>127<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b310-urllib-urlopen" target="_blank">https://bandit.readthedocs.io/en/1.9.4/blacklists/blacklist_calls.html#b310-urllib-urlopen</a><br>
+
+<div class="code">
+<pre>
+126	    try:
+127	        with urlopen(request, timeout=3) as response:
+128	            result = response.read(100_001).decode(&#x27;ascii&#x27;)
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-12">
+<div class="issue-block issue-sev-low">
+    <b>hardcoded_password_string: </b> Possible hardcoded password: 'AfterHours2026!'<br>
+    <b>Test ID:</b> B105<br>
+    <b>Severity: </b>LOW<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/259.html" target="_blank">CWE-259</a><br>
+    <b>File: </b><a href=".\test_app.py" target="_blank">.\test_app.py</a><br>
+    <b>Line number: </b>99<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html</a><br>
+
+<div class="code">
+<pre>
+98	        code, response, h = self.req(&#x27;/api/login&#x27;, &#x27;POST&#x27;,
+99	                                     {&#x27;email&#x27;: email, &#x27;password&#x27;: &#x27;AfterHours2026!&#x27;})
+100	        self.assertEqual(code, 200, response)
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-13">
+<div class="issue-block issue-sev-low">
+    <b>hardcoded_password_string: </b> Possible hardcoded password: 'x'<br>
+    <b>Test ID:</b> B105<br>
+    <b>Severity: </b>LOW<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/259.html" target="_blank">CWE-259</a><br>
+    <b>File: </b><a href=".\test_app.py" target="_blank">.\test_app.py</a><br>
+    <b>Line number: </b>197<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html</a><br>
+
+<div class="code">
+<pre>
+196	        self.assertEqual(self.req(&#x27;/api/me&#x27;, cookie=g)[1][&#x27;name&#x27;], &#x27;New Name&#x27;)
+197	        self.assertEqual(self.req(&#x27;/api/signup&#x27;, &#x27;POST&#x27;, {&#x27;name&#x27;: &#x27;New&#x27;, &#x27;email&#x27;: &#x27;bad&#x27;, &#x27;password&#x27;: &#x27;x&#x27;})[0], 400)
+198	        self.assertEqual(self.req(&#x27;/api/login&#x27;, &#x27;POST&#x27;, {&#x27;email&#x27;: &#x27;guest@afterhours.local&#x27;, &#x27;password&#x27;: &#x27;wrongpass&#x27;})[0], 401)
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-14">
+<div class="issue-block issue-sev-low">
+    <b>hardcoded_password_string: </b> Possible hardcoded password: 'wrongpass'<br>
+    <b>Test ID:</b> B105<br>
+    <b>Severity: </b>LOW<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/259.html" target="_blank">CWE-259</a><br>
+    <b>File: </b><a href=".\test_app.py" target="_blank">.\test_app.py</a><br>
+    <b>Line number: </b>198<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html</a><br>
+
+<div class="code">
+<pre>
+197	        self.assertEqual(self.req(&#x27;/api/signup&#x27;, &#x27;POST&#x27;, {&#x27;name&#x27;: &#x27;New&#x27;, &#x27;email&#x27;: &#x27;bad&#x27;, &#x27;password&#x27;: &#x27;x&#x27;})[0], 400)
+198	        self.assertEqual(self.req(&#x27;/api/login&#x27;, &#x27;POST&#x27;, {&#x27;email&#x27;: &#x27;guest@afterhours.local&#x27;, &#x27;password&#x27;: &#x27;wrongpass&#x27;})[0], 401)
+199	        self.req(&#x27;/api/logout&#x27;, &#x27;POST&#x27;, {}, g)
+</pre>
+</div>
+
+
+</div>
+</div>
+
+<div id="issue-15">
+<div class="issue-block issue-sev-medium">
+    <b>hardcoded_sql_expressions: </b> Possible SQL injection vector through string-based query construction.<br>
+    <b>Test ID:</b> B608<br>
+    <b>Severity: </b>MEDIUM<br>
+    <b>Confidence: </b>MEDIUM<br>
+    <b>CWE: </b><a href="https://cwe.mitre.org/data/definitions/89.html" target="_blank">CWE-89</a><br>
+    <b>File: </b><a href=".\test_booking_holds.py" target="_blank">.\test_booking_holds.py</a><br>
+    <b>Line number: </b>220<br>
+    <b>More info: </b><a href="https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html" target="_blank">https://bandit.readthedocs.io/en/1.9.4/plugins/b608_hardcoded_sql_expressions.html</a><br>
+
+<div class="code">
+<pre>
+219	            c.execute(&#x27;BEGIN IMMEDIATE&#x27;)
+220	            occupied = c.execute(&#x27;SELECT &#x27; + booking.OCCUPANCY + &#x27; FROM events e WHERE e.id=?&#x27;,
+221	                                 (self.now, 1)).fetchone()[0]
+</pre>
+</div>
+
+
+</div>
+</div>
+
+</div>
+
+</body>
+</html>
