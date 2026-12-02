@@ -120,7 +120,12 @@ def rate_limit(action, keys, actor=None, window=300):
 def check_password(password):
     if password.strip().casefold() in COMMON_PASSWORDS:
         raise InputError('Choose a less common password.')
-    full_hash = hashlib.sha1(password.encode()).hexdigest().upper()
+    # SHA-1 is required by the Pwned Passwords range API.
+# It is not used for storing account passwords.
+    full_hash = hashlib.sha1(
+        password.encode(),
+        usedforsecurity=False
+            ).hexdigest().upper()
     request = Request('https://api.pwnedpasswords.com/range/' + full_hash[:5],
                       headers={'Add-Padding': 'true', 'User-Agent': 'AfterHours/2'})
     try:
