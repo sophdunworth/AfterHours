@@ -9,7 +9,7 @@ import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from urllib.request import Request, urlopen
+from http.client import HTTPSConnection, HTTPException
 
 from cryptography.fernet import Fernet
 from config import required_mfa_key
@@ -121,24 +121,29 @@ def check_password(password):
     if password.strip().casefold() in COMMON_PASSWORDS:
         raise InputError('Choose a less common password.')
     # SHA-1 is required by the Pwned Passwords range API.
-# It is not used for storing account passwords.
+    # It is not used for storing account passwords.
     full_hash = hashlib.sha1(
         password.encode(),
         usedforsecurity=False
-            ).hexdigest().upper()
-    request = Request('https://api.pwnedpasswords.com/range/' + full_hash[:5],
-                      headers={'Add-Padding': 'true', 'User-Agent': 'AfterHours/2'})
+    ).hexdigest().upper()
+    connection = HTTPSConnection('api.pwnedpasswords.com', port=443, timeout=3)
     try:
-        with urlopen(request, timeout=3) as response:
+        connection.request('GET', '/range/' + full_hash[:5],
+                           headers={'Add-Padding': 'true', 'User-Agent': 'AfterHours/2'})
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise ValueError('Unexpected password check HTTP status.')
             result = response.read(100_001).decode('ascii')
         lines = result.splitlines()
         if len(result) > 100_000 or not lines or any(
             not re.fullmatch(r'[0-9A-F]{35}:[0-9]{1,12}', line) for line in lines
         ):
             raise ValueError('Invalid password check response.')
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         audit('password_screening', 'unavailable')
         raise SecurityError('Password screening is temporarily unavailable. Try again later.', 503) from None
+    finally:
+        connection.close()
     if any(line[:35] == full_hash[5:] and int(line[36:]) for line in lines):
         raise InputError('Choose a password that has not appeared in a data breach.')
 

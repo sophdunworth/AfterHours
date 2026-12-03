@@ -217,7 +217,10 @@ class BookingHoldTests(unittest.TestCase):
         self.reserve(1, 5)
         with app.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            occupied = c.execute('SELECT ' + booking.OCCUPANCY + ' FROM events e WHERE e.id=?',
+            occupied = c.execute("""SELECT (SELECT COALESCE(SUM(quantity),0) FROM bookings
+       WHERE event_id=e.id AND status='confirmed')
+    + (SELECT COALESCE(SUM(quantity),0) FROM holds
+       WHERE event_id=e.id AND state='active' AND expires>?)  FROM events e WHERE e.id=?""",
                                  (self.now, 1)).fetchone()[0]
             self.assertEqual(occupied, 5)
             proposed_capacity = 4

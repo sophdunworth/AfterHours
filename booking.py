@@ -34,10 +34,9 @@ def transition(c, table, record_id, current, target, *, extra_where='', params=(
             'checkin': ('checked_in', CHECKIN_TRANSITIONS)}
     if table not in spec:
         raise ValueError('Unsupported lifecycle table')
-    column, allowed = spec[table]
+    _, allowed = spec[table]
     if target not in allowed.get(current, frozenset()):
         raise SecurityError('Invalid or repeated state transition.', 409)
-    real_table = 'bookings' if table == 'checkin' else table
     # Identifiers come exclusively from the fixed mapping above. Never accept SQL fragments
     # from request data; only the pre-approved ownership condition is supported.
     if extra_where not in ('', ' AND checked_in=0', ' AND user_id=? AND checked_in=0'):
@@ -46,7 +45,17 @@ def transition(c, table, record_id, current, target, *, extra_where='', params=(
         raise ValueError('Invalid ownership condition parameters')
     if not extra_where and params:
         raise ValueError('Unexpected transition parameters')
-    sql = f'UPDATE {real_table} SET {column}=? WHERE id=? AND {column}=?' + extra_where
+    queries = {
+        ('holds', ''): 'UPDATE holds SET state=? WHERE id=? AND state=?',
+        ('bookings', ''): 'UPDATE bookings SET status=? WHERE id=? AND status=?',
+        ('transfers', ''): 'UPDATE transfers SET state=? WHERE id=? AND state=?',
+        ('checkin', ''): 'UPDATE bookings SET checked_in=? WHERE id=? AND checked_in=?',
+        ('bookings', ' AND checked_in=0'):
+            'UPDATE bookings SET status=? WHERE id=? AND status=? AND checked_in=0',
+        ('bookings', ' AND user_id=? AND checked_in=0'):
+            'UPDATE bookings SET status=? WHERE id=? AND status=? AND user_id=? AND checked_in=0',
+    }
+    sql = queries[(table, extra_where)]
     if c.execute(sql, (target, record_id, current, *params)).rowcount != 1:
         raise SecurityError('State changed during the operation.', 409)
 
@@ -231,7 +240,10 @@ def hold_details(c, uid, event_id, now):
     other = c.execute("""
         SELECT event_id FROM holds WHERE user_id=? AND event_id!=? AND state='active' AND expires>?
     """, (uid, event_id, now)).fetchone()
-    event = c.execute("SELECT e.*, " + OCCUPANCY + " AS reserved FROM events e WHERE e.id=?",
+    event = c.execute("""SELECT e.*, (SELECT COALESCE(SUM(quantity),0) FROM bookings
+       WHERE event_id=e.id AND status='confirmed')
+    + (SELECT COALESCE(SUM(quantity),0) FROM holds
+       WHERE event_id=e.id AND state='active' AND expires>?)  AS reserved FROM events e WHERE e.id=?""",
                       (now, event_id)).fetchone()
     if not event or event['status'] != 'published':
         raise SecurityError('Event unavailable.', 404)
@@ -419,7 +431,9 @@ def checkin(c, user, data, now):
         raise InputError('Enter the full ticket reference.')
     row = c.execute("""
         SELECT b.id,b.quantity,b.status,b.checked_in,e.host_id,e.date,e.status AS event_status,
-    """ + PENDING + """
+    EXISTS (SELECT 1 FROM transfers t WHERE t.booking_id=b.id
+    AND t.state='pending' AND t.expires>?)
+    
         AS pending FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.token=?
     """, (now, token.strip())).fetchone()
     if not row or not manages_event(user, row['host_id']):

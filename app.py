@@ -164,7 +164,8 @@ class App(BaseHTTPRequestHandler):
             return None, None
         return key, session
 
-    def cookie(self, token=''):
+    def cookie(self, token=None):
+        token = token if token is not None else ''
         value = f'ah_session={token}; HttpOnly; SameSite=Lax; Path=/'
         if COOKIE_SECURE:
             value += '; Secure'
@@ -391,7 +392,11 @@ class App(BaseHTTPRequestHandler):
                 if p == '/api/events' and method == 'GET':
                     rows = c.execute("""
                         SELECT e.*, u.name AS host,
-                    """ + booking.OCCUPANCY + """
+                    (SELECT COALESCE(SUM(quantity),0) FROM bookings
+                    WHERE event_id=e.id AND status='confirmed')
+                    + (SELECT COALESCE(SUM(quantity),0) FROM holds
+                    WHERE event_id=e.id AND state='active' AND expires>?)
+                    
                         AS booked FROM events e JOIN users u ON e.host_id=u.id
                         WHERE e.status='published' ORDER BY date
                     """, (now,))
@@ -498,7 +503,9 @@ class App(BaseHTTPRequestHandler):
                             SELECT b.id,b.event_id,b.quantity,b.status,b.checked_in,b.token,
                                    e.title,e.date,e.venue,e.status AS event_status,
                                    COALESCE(b.unit_price,e.price) AS price,
-                        """ + booking.PENDING + """ AS pending,
+                        EXISTS (SELECT 1 FROM transfers t WHERE t.booking_id=b.id
+                        AND t.state='pending' AND t.expires>?)
+                         AS pending,
                             EXISTS(SELECT 1 FROM transfers t WHERE t.booking_id=b.id AND t.state='accepted') AS transferred
                             FROM bookings b JOIN events e ON e.id=b.event_id
                             WHERE b.id=? AND b.user_id=?
@@ -558,7 +565,10 @@ class App(BaseHTTPRequestHandler):
                         values = booking.event_values(data)
                         date, capacity, status = values[2], values[5], values[8]
                         if eid:
-                            taken = c.execute("SELECT " + booking.OCCUPANCY + " FROM events e WHERE e.id=?",
+                            taken = c.execute("""SELECT (SELECT COALESCE(SUM(quantity),0) FROM bookings
+       WHERE event_id=e.id AND status='confirmed')
+    + (SELECT COALESCE(SUM(quantity),0) FROM holds
+       WHERE event_id=e.id AND state='active' AND expires>?)  FROM events e WHERE e.id=?""",
                                               (now, eid)).fetchone()[0]
                             if status != 'cancelled' and taken and (
                                 capacity < taken or date != event['date'] or status != 'published'

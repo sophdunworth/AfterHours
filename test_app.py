@@ -43,6 +43,10 @@ class Flows(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         SESSIONS.clear()
+        self.test_credential = secrets.token_urlsafe(32)
+        credential_patch = patch.object(app, 'DEMO_PASSWORD', self.test_credential)
+        credential_patch.start()
+        self.addCleanup(credential_patch.stop)
         self.key_patch = patch.dict('os.environ', {'AH_MFA_KEY': Fernet.generate_key().decode()})
         self.key_patch.start()
         self.db_patch = patch.object(app, 'DB', Path(self.tmp.name) / 'db.sqlite3')
@@ -96,7 +100,7 @@ class Flows(unittest.TestCase):
 
     def login(self, email):
         code, response, h = self.req('/api/login', 'POST',
-                                     {'email': email, 'password': 'AfterHours2026!'})
+                                     {'email': email, 'password': self.test_credential})
         self.assertEqual(code, 200, response)
         cookie = h['set-cookie'].split(';')[0]
         if email == 'admin@afterhours.local':
@@ -194,8 +198,8 @@ class Flows(unittest.TestCase):
         self.assertEqual(self.req('/api/me', cookie=g)[1]['role'], 'host')
         self.assertEqual(self.req('/api/profile', 'PATCH', {'name': 'New Name'}, g)[0], 200)
         self.assertEqual(self.req('/api/me', cookie=g)[1]['name'], 'New Name')
-        self.assertEqual(self.req('/api/signup', 'POST', {'name': 'New', 'email': 'bad', 'password': 'x'})[0], 400)
-        self.assertEqual(self.req('/api/login', 'POST', {'email': 'guest@afterhours.local', 'password': 'wrongpass'})[0], 401)
+        self.assertEqual(self.req('/api/signup', 'POST', {'name': 'New', 'email': 'bad', 'password': self.test_credential[:1]})[0], 400)
+        self.assertEqual(self.req('/api/login', 'POST', {'email': 'guest@afterhours.local', 'password': self.test_credential + '-incorrect'})[0], 401)
         self.req('/api/logout', 'POST', {}, g)
         self.assertIsNone(self.req('/api/me', cookie=g)[1])
         for path in ['/', '/discover', '/saved', '/login', '/signup', '/events/1', '/book/1', '/tickets', '/host', '/host/new', '/admin', '/profile', '/help', '/privacy', '/terms', '/styles.css', '/app.js']:
