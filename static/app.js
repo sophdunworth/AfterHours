@@ -18,7 +18,15 @@ const money = n => new Intl.NumberFormat("en-IE", {
     month: "short",
     hour: "2-digit",
     minute: "2-digit"
-}), img = e => `https://images.unsplash.com/${encodeURIComponent(e.image)}?auto=format&fit=crop&w=850&q=85`;
+});
+// Images are selected by server-validated Unsplash photo IDs, never arbitrary URLs.
+const SAFE_IMAGE_ID = /^photo-[A-Za-z0-9-]{1,80}$/;
+const FALLBACK_IMAGE_ID = "photo-1514525253161-7a46d19cd819";
+const img = e => {
+    const id = typeof e?.image === "string" && SAFE_IMAGE_ID.test(e.image)
+        ? e.image : FALLBACK_IMAGE_ID;
+    return `https://images.unsplash.com/${id}?auto=format&fit=crop&w=850&q=85`;
+};
 async function api(path, method = "GET", data) {
     const headers = {"Content-Type": "application/json"};
     if (method !== "GET")
@@ -123,6 +131,12 @@ function shell() {
     document.querySelector("#footer").innerHTML = `<div class="footgrid"><div><a class="logo" href="/" data-link style="font-size:26px;color:var(--ivory)">after hours<span>✳</span></a><p>Good company. Questionable bedtimes.</p></div><div><b>Explore</b><a href="/discover" data-link>Discover events</a><a href="/saved" data-link>The Maybe List</a><a href="/tickets" data-link>My Tickets</a></div><div><b>For hosts</b><a href="/host" data-link>Host an event</a><a href="/host" data-link>Manage events</a><a href="/about" data-link>Our kind of night</a></div><div><b>The essentials</b><a href="/privacy" data-link>Privacy information</a><a href="/terms" data-link>Terms of use</a><a href="/help" data-link>Help & contact</a></div></div><div class="footerbottom"><p>© 2026 After Hours · Student project · Fictional events · No real payments</p><a href="#top">Back to top ↑</a></div>`;
 }
 function go(path) {
+    // Only local application paths may be used for client-side navigation.
+    if (typeof path !== "string" || !path.startsWith("/") ||
+        path.startsWith("//") || path.includes("\\") ||
+        /[\u0000-\u001f\u007f]/.test(path)) {
+        path = "/discover";
+    }
     history.pushState({}, "", path);
     window.scrollTo(0, 0);
     render();
@@ -230,13 +244,22 @@ async function checkout(eventId) {
             <form class="panel narrow" id="confirmHold">
                 <p>${hold.quantity} ticket(s) · ${money(hold.quantity * hold.unit_price)}</p>
                 <p>Time remaining <strong id="countdown" role="timer" aria-live="off"></strong></p>
-                <button class="cta" type="submit">Confirm booking</button>
+                <button class="cta" type="submit" id="confirmHoldButton">Confirm booking</button>
                 <button class="outline" type="button" id="releaseHold">Release hold</button>
+                <div id="holdExpiredMessage" role="status" aria-live="polite" hidden>
+                    <p>Your hold has expired. These places are no longer reserved.</p>
+                    <button class="outline" type="button" id="retryCheckout">Check availability again</button>
+                </div>
                 ${previous}
             </form>`);
         const countdown = document.querySelector("#countdown");
         const deadline = performance.now() + (hold.expires - details.server_time) * 1000;
+        const confirmButton = document.querySelector("#confirmHoldButton");
+        const releaseButton = document.querySelector("#releaseHold");
+        const expiredMessage = document.querySelector("#holdExpiredMessage");
+        let expired = false;
         const timer = setInterval(updateCountdown, 250);
+        document.querySelector("#retryCheckout").onclick = () => checkout(eventId).catch(error => notify(error.message));
         function updateCountdown() {
             if (!countdown.isConnected) {
                 clearInterval(timer);
@@ -244,16 +267,34 @@ async function checkout(eventId) {
             }
             const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
             countdown.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-            if (!seconds) {
+            if (!seconds && !expired) {
+                expired = true;
                 clearInterval(timer);
-                countdown.textContent = "Hold expired. Reload to check availability.";
+                countdown.textContent = "0:00";
+                confirmButton.disabled = true;
+                releaseButton.disabled = true;
+                expiredMessage.hidden = false;
             }
         }
         updateCountdown();
         bindForm("confirmHold", async () => {
-            const result = await api("/holds/" + hold.id + "/confirm", "POST", {});
-            go("/confirmation/" + result.id);
-            await refresh();
+            if (expired) {
+                await checkout(eventId);
+                return;
+            }
+            try {
+                const result = await api("/holds/" + hold.id + "/confirm", "POST", {idempotency_key: hold.id});
+                clearInterval(timer);
+                go("/confirmation/" + result.id);
+                await refresh();
+            } catch (error) {
+                // The server is authoritative, including when a timer looks valid.
+                if (/hold|expired|event/i.test(error.message)) {
+                    clearInterval(timer);
+                    await checkout(eventId);
+                }
+                throw error;
+            }
         });
         document.querySelector("#releaseHold").onclick = async () => {
             try {
@@ -567,7 +608,12 @@ async function render() {
             page("You\u2019re on the list.", "Check in guests for the events you manage.", `<form id="checkForm" class="panel narrow"><label>Ticket reference<input name="token" required placeholder="Paste the reference from the guest’s ticket" autocomplete="off"></label><button class="cta" type="submit">Check in guests ↗</button><div id="checkResult"></div></form>`);
             bindForm("checkForm", async (d) => {
                 const r = await api("/checkin", "POST", d);
-                document.querySelector("#checkResult").innerHTML = `<p class="success">${esc(r.message)}</p>`;
+                const resultBox = document.querySelector("#checkResult");
+                resultBox.replaceChildren();
+                const resultMessage = document.createElement("p");
+                resultMessage.className = "success";
+                resultMessage.textContent = String(r.message ?? "");
+                resultBox.append(resultMessage);
                 document.querySelector("[name=token]").value = "";
             });
             return;
@@ -616,7 +662,7 @@ async function render() {
             terms: [
                 "The small print.",
                 "Demonstration terms for a fictional night out.",
-                `<h2>A coursework demonstration</h2><p>All listed events and venues are fictional. Booking confirmations and ticket references do not grant admission to any real event. No money is charged or refunded.</p><h2>Use the local environment</h2><p>Use synthetic data and test only accounts and systems your group owns or is authorised to assess. Do not reuse a real password or publish the local demo with its seeded accounts.</p><h2>Booking rules</h2><p>Bookings allow one to six tickets subject to availability. Cancellation releases the places. A checked-in booking cannot be cancelled through the guest interface. A booking reference admits the entire booked party in one action.</p><h2>Baseline limitations</h2><p>This version has no real payments, email delivery, ticket transfers or QR scanner. It is not production-ready; dedicated security controls and independent verification belong to later project stages.</p>`
+                `<h2>A coursework demonstration</h2><p>All listed events and venues are fictional. Booking confirmations and ticket references do not grant admission to any real event. No money is charged or refunded.</p><h2>Use the local environment</h2><p>Use synthetic data and test only accounts and systems your group owns or is authorised to assess. Do not reuse a real password or publish the local demo with its seeded accounts.</p><h2>Booking rules</h2><p>Bookings allow one to six tickets subject to availability. Cancellation releases the places. A checked-in booking cannot be cancelled through the guest interface. A booking reference admits the entire booked party in one action.</p><h2>Booking holds and transfers</h2><p>Checkout reserves up to six tickets for five minutes, without extensions. A hold expires at event start if sooner. Booking transfers are available between registered accounts for an entire booking, using a single-use code shared privately; no email is sent.</p><h2>Demonstration limitations</h2><p>This version has no real payments, email delivery or QR scanner. It is not production-ready and requires independent security verification.</p>`
             ]
         };
         const key = path.slice(1);
